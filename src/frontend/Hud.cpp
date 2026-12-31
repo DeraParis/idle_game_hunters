@@ -7,8 +7,7 @@ void Hud::setButtons(const std::vector<std::string>& texts) {
 
 int Hud::buttonAt(float x, float y) const {
     for (size_t i = 0; i < buttons_.size(); ++i) {
-        const Button& b = buttons_[i];
-        if (x >= b.left && x < b.right && y >= b.top && y < b.bottom) return int(i);
+        if (buttons_[i].contains(x, y)) return int(i);
     }
     return -1;
 }
@@ -37,7 +36,7 @@ void Hud::setPanel(const std::optional<Panel>& panel) {
 
 void Hud::draw(const Painter& painter, int width, int height, float pixelScale) {
     const float margin = p_.margin * pixelScale;
-    const float textSize = p_.text_size * pixelScale, titleSize = p_.title_size * pixelScale;
+    const float textSize = p_.text_size * pixelScale;
     const auto drawLabel = [&](const Label& label, float x, float y, float opacity = 1) {
         painter.draw(label, x, y, p_.text_color, opacity);
     };
@@ -62,34 +61,53 @@ void Hud::draw(const Painter& painter, int width, int height, float pixelScale) 
         painter.draw(corner_, std::round(margin) + shadow, cornerTop + shadow, {0, 0, 0}, 0.75f);
         drawLabel(corner_, margin, cornerTop);
     }
-    if (panel_) {
-        const float panelWidth = p_.panel_width * pixelScale, left = float(width) - panelWidth;
-        painter.rectangle(left, 0, panelWidth, float(height), p_.panel_color, p_.panel_opacity);
-        const float x = left + 2 * margin, right = float(width) - 2 * margin;
-        float y = 2 * margin;
-        painter.prepare(title_, titleSize, true);
-        drawLabel(title_, x, y);
-        y += float(title_.height) + 0.3f * margin;
-        painter.prepare(subtitle_, textSize);
-        drawLabel(subtitle_, x, y, 0.85f);
-        y += float(subtitle_.height) + margin;
-        if (!panel_->slots.empty()) {
-            const float step = std::min((right - x) / float(panel_->slots.size()), 40 * pixelScale), size = step * 0.75f;
-            for (size_t i = 0; i < panel_->slots.size(); ++i) {
-                const float at = x + step * float(i), inset = size * 0.08f;
-                painter.rectangle(at, y, size, size, p_.text_color, 0.35f);  // frame
-                painter.rectangle(at + inset, y + inset, size - 2 * inset, size - 2 * inset,
-                          panel_->slots[i] ? panel_->slotColor : p_.panel_color, 1);
-            }
-            y += size + 1.5f * margin;
-        }
-        for (size_t i = 0; i < panel_->rows.size(); ++i) {
-            auto& [name, value] = rows_[i];
-            painter.prepare(name, textSize);
-            painter.prepare(value, textSize, true);
-            drawLabel(name, x, y, 0.75f);
-            drawLabel(value, right - float(value.width), y);
-            y += float(name.height) + 0.6f * margin;
-        }
+    if (panel_) drawPanel(painter, cornerTop, float(width), float(height), pixelScale);
+}
+
+// Under the text, or next to it if the window is not high enough.
+void Hud::drawPanel(const Painter& painter, float cornerTop, float width, float height, float pixelScale) {
+    const float margin = p_.margin * pixelScale;
+    const float textSize = p_.text_size * pixelScale, panelWidth = p_.panel_width * pixelScale;
+    painter.prepare(title_, p_.title_size * pixelScale, true);
+    painter.prepare(subtitle_, textSize);
+    const float inside = panelWidth - 2 * margin;
+    const float step = panel_->slots.empty() ? 0 : std::min(inside / float(panel_->slots.size()), 40 * pixelScale), size = step * 0.75f;
+    float panelHeight = 2 * margin + float(title_.height) + 0.3f * margin + float(subtitle_.height);
+    if (!panel_->slots.empty()) panelHeight += margin + size;
+    if (!panel_->rows.empty()) panelHeight += 0.4f * margin;
+    for (size_t i = 0; i < panel_->rows.size(); ++i) {
+        painter.prepare(rows_[i].first, textSize);
+        painter.prepare(rows_[i].second, textSize, true);
+        panelHeight += float(rows_[i].first.height) + 0.6f * margin;
+    }
+
+    Area& a = panelArea_;
+    a.left = std::round(margin);
+    a.top = std::round(cornerTop + float(corner_.height) + margin / 2);
+    if (a.top + panelHeight > height - margin) {
+        a.left = std::min(std::round(a.left + float(corner_.width) + margin), std::max(0.0f, width - panelWidth));
+        a.top = cornerTop;
+    }
+    a.right = a.left + panelWidth;
+    a.bottom = a.top + std::round(panelHeight);
+    painter.rectangle(a.left, a.top, panelWidth, a.bottom - a.top, p_.panel_color, p_.panel_opacity);
+
+    const float x = a.left + margin, right = a.right - margin;
+    float y = a.top + margin;
+    painter.draw(title_, x, y, p_.text_color, 1);
+    y += float(title_.height) + 0.3f * margin;
+    painter.draw(subtitle_, x, y, p_.text_color, 0.85f);
+    y += float(subtitle_.height) + margin;
+    for (size_t i = 0; i < panel_->slots.size(); ++i) {
+        const float at = x + step * float(i), inset = size * 0.08f;
+        painter.rectangle(at, y, size, size, p_.text_color, 0.35f);  // frame
+        painter.rectangle(at + inset, y + inset, size - 2 * inset, size - 2 * inset, panel_->slots[i] ? panel_->slotColor : p_.panel_color, 1);
+    }
+    if (!panel_->slots.empty()) y += size + margin;
+    for (size_t i = 0; i < panel_->rows.size(); ++i) {
+        const auto& [name, value] = rows_[i];
+        painter.draw(name, x, y, p_.text_color, 0.75f);
+        painter.draw(value, right - float(value.width), y, p_.text_color, 1);
+        y += float(name.height) + 0.6f * margin;
     }
 }

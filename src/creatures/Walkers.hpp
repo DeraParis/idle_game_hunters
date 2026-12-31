@@ -58,6 +58,7 @@ public:
     float drawPart() const { return pending_ / step_; }  // for Walker::pose()
 
 protected:
+    void applyCommon(const Parameters& parameters) { common_ = parameters.creatures; }
     Walkers(const Parameters& parameters, const World& world, uint64_t seed);
 
     // How a creature explores: only on low ground, where the fruit trees grow, or anywhere. It may

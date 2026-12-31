@@ -47,6 +47,7 @@
     X(PFNGLPIXELSTOREIPROC, PixelStorei)                                                      \
     X(PFNGLREADBUFFERPROC, ReadBuffer)                                                        \
     X(PFNGLREADPIXELSPROC, ReadPixels)                                                        \
+    X(PFNGLSCISSORPROC, Scissor)                                                              \
     X(PFNGLSHADERSOURCEPROC, ShaderSource)                                                    \
     X(PFNGLTEXIMAGE2DPROC, TexImage2D)                                                        \
     X(PFNGLTEXPARAMETERIPROC, TexParameteri)                                                  \

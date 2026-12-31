@@ -25,7 +25,28 @@ CameraInput Controls::read() const {
     return {axis(forward, backward), axis(right, left), axis(rise, fall), axis(turnRight, turnLeft)};
 }
 
-Requests readEvents(const Controls& controls) {
+// Removes the last character, which may be several bytes long.
+void eraseLast(std::string& text) {
+    while (!text.empty() && (text.back() & 0xC0) == 0x80) text.pop_back();
+    if (!text.empty()) text.pop_back();
+}
+
+static void write(Requests& requests, const SDL_Event& event) {
+    if (event.type == SDL_EVENT_TEXT_INPUT) requests.typed += event.text.text;
+    if (event.type != SDL_EVENT_KEY_DOWN) return;
+    const SDL_Keycode code = event.key.key;
+    if (code == SDLK_BACKSPACE) {
+        if (requests.typed.empty()) ++requests.erased;
+        else eraseLast(requests.typed);
+    }
+    if (code == SDLK_V && (event.key.mod & SDL_KMOD_CTRL)) {
+        char* text = SDL_GetClipboardText();
+        if (text) requests.typed += text;
+        SDL_free(text);
+    }
+}
+
+Requests readEvents(const Controls& controls, bool typing) {
     Requests requests;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -41,7 +62,11 @@ Requests readEvents(const Controls& controls) {
             requests.clickX = event.button.x;
             requests.clickY = event.button.y;
         }
+        if (typing) write(requests, event);
         if (event.type != SDL_EVENT_KEY_DOWN || event.key.repeat) continue;
+        if (event.key.key == SDLK_RETURN || event.key.key == SDLK_KP_ENTER) requests.enter = true;
+        if (event.key.key == SDLK_ESCAPE) requests.escape = true;
+        if (typing) continue;
         if (event.key.key == controls.quit) requests.quit = true;
         if (event.key.key == controls.nextCreature) requests.nextCreature = true;
     }

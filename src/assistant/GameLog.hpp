@@ -1,0 +1,32 @@
+#pragma once
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+
+class Simulation;
+
+// Writes the evolution of the game in log.jsonl, one JSON object per line: see IA/README.md.
+// The log of the previous game goes to the folder logs.
+class GameLog {
+public:
+    // Throws if the file cannot be written. seconds: between two lines about the populations.
+    GameLog(const std::filesystem::path& folder, int seed, double seconds);
+
+    void update(const Simulation& simulation);  // once per frame
+    void note(const Simulation& simulation, const std::string& type, const std::string& text);
+
+private:
+    template <class Creatures>
+    void follow(const std::string& name, const Creatures& creatures);
+    void writeState(const Simulation& simulation);
+
+    std::ofstream file_;
+    double seconds_, nextLook_ = 0, nextState_ = 0;
+    bool started_ = false;
+    std::map<std::string, std::set<int>> alive_;  // by species
+    // Since the last line.
+    std::map<std::string, int> births_;
+    std::map<std::string, std::map<std::string, int>> deaths_;  // by species, then by cause
+};

@@ -42,6 +42,7 @@ struct Flock {
 class Birds : public Species {
 public:
     Birds(const Parameters& parameters, const World& world);
+    void apply(const Parameters& parameters);
 
     std::string name() const override { return "Birds"; }
     size_t count() const override;

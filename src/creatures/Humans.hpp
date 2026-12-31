@@ -6,7 +6,7 @@ enum class HumanState {
     // Alone
     SearchingFemale, GoingToFemale, WaitingForMale, LeavingFamily,
     // Couple: the male leads, the female follows
-    Hunting, GoingToGorilla, Following,
+    Hunting, GoingToPrey, Following,
     // Child: follows its mother
     GrowingUp,
     // All
@@ -36,25 +36,29 @@ struct Human : Walker {
     bool leavesFamily = false;  // young woman still near the place where she grew up
     bool raisedSon = false, raisedDaughter = false;  // that became adults in this step
     int target = 0;             // female that a male goes to
-    int prey = 0;               // gorilla that it hunts, avoids or fights
+    int prey = 0;               // that it hunts, avoids or fights
+    Kind preyKind = Kind::Gorilla;
     double nextHouseSearch = 0, nextDangerLook = 0;
     std::unordered_map<int, double> lastTalks;  // male: when he told another one where he has been
 };
 
 // Life of the human hunters. Their life is short, but each fruit makes it longer. A male searches
-// for a female, who waits near the fruit trees. Then they stay together, the male leads, and they
-// hunt the adult gorillas that they see. Only the couples build houses, with the trees that they cut, and have
+// for a female, who waits near the fruit trees. Then they stay together and the male leads. The groups,
+// which are the couples and the mothers with children, hunt the adult gorillas, goats and rabbits that
+// they see, if the parameters allow it (hunt_gorillas, hunt_goats, hunt_rabbits). Only the couples build houses, with the trees that they cut, and have
 // children there; the male then dies. The children follow their mother, and leave her when
 // they are adults. She dies at that moment if there are a male and a female among them,
 // otherwise she can find another male. A human alone that is tired rests in a house that is already built. An empty
 // house becomes a ruin, that a couple repairs rather than build a new house.
-// Humans alone avoid the gorillas. A mother with children attacks them, like a couple: they all
-// fight, and the children grow up at once if they win, then leave to find a partner. Two males that meet tell each other where they have searched.
+// Humans alone avoid the gorillas; the groups that do not hunt them ignore them. In a group they all
+// fight. The children grow up at once if they kill a gorilla, then leave to find a partner. A goat or
+// a rabbit never harms them, but it may escape. Two males that meet tell each other where they have searched.
 // A mother and her son are never a couple. A brother and a sister are one only when few humans are
 // left, and if they see nobody else.
 class Humans : public Walkers {
 public:
     Humans(const Parameters& parameters, const World& world);
+    void apply(const Parameters& parameters) { applyCommon(parameters), p_ = parameters.humans; }
 
     // Living humans, and the bodies that have not disappeared yet.
     const std::vector<Human>& humans() const { return humans_; }
@@ -78,9 +82,9 @@ public:
     bool canBeAttacked(int id) const;
     bool isAlive(int id) const;
     // The partner and the children help if they are near. Returns the fighters.
-    std::vector<int> startFighting(int id, int gorilla);
-    void win(const std::vector<int>& fighters);   // makes adults of the children of the group
-    void lose(const std::vector<int>& fighters);
+    std::vector<int> startFighting(int id, Kind kind, int prey);
+    void win(const std::vector<int>& fighters);   // against a gorilla: makes adults of the children of the group
+    void lose(const std::vector<int>& fighters);  // against a gorilla
     void stopFighting(const std::vector<int>& fighters);
 
 private:
@@ -118,8 +122,11 @@ private:
     // The nearest one outside the family, else a brother or a sister when few humans are left.
     Human* nearestPartner(const Human& from, const std::function<bool(const Human&)>& condition);
     Human* nearestHuman(const Human& from, const std::function<bool(const Human&)>& condition);
-    const Sighting* nearestGorilla(const Human& human) const;
-    const Sighting* gorilla(int id) const;  // null if it cannot be hunted any more
+    bool hunts(Kind kind) const;
+    bool isGroup(const Human& human);  // a couple, or a mother with children
+    const Sighting* nearestPrey(const Human& human, const std::function<bool(Kind)>& accepts) const;
+    const Sighting* prey(const Human& human) const;  // null if it cannot be hunted any more
+    void takePrey(Human& human, const Sighting& prey, HumanState state) const;
     void callMale(Human& female);
     void talkToMale(Human& male);
     void becomeCouple(Human& male, Human& female) const;
@@ -131,7 +138,7 @@ private:
     void endMothers();
     std::vector<Human*> childrenWith(const Human& mother);
 
-    bool meetsGorilla(Human& human);
+    bool meetsPrey(Human& human);
     void avoid(Human& human, float seconds);
     Vec2 refuge(const Human& human);
     void fight(Human& human, float seconds);

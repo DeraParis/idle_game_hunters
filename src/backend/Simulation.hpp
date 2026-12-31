@@ -16,6 +16,9 @@ public:
     Simulation(const Simulation&) = delete;  // species_ points to the members
     Simulation& operator=(const Simulation&) = delete;
 
+    // Changes the behaviour during the game. What only matters at the start is ignored: see LiveParameters.
+    void apply(const Parameters& parameters);
+
     void update(float dt, Vec3 cameraPosition, Vec3 cameraVelocity);
 
     const World& world() const { return world_; }

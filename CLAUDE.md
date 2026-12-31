@@ -1,7 +1,7 @@
 # Memory of the project
 
 For the next working session: read this instead of the whole code. `README.md` explains how the
-game works (diagrams, role of each file). Last update: 2026-12-30.
+game works (diagrams, role of each file). Last update: 2026-12-31.
 
 ## State
 
@@ -12,19 +12,21 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
 - Birds in flocks of 5 to 15; they land, take off, flee; never above 2/3 of the mountains' height.
 - Gorillas, humans and houses, ported from an older project of the user written in C#.
 - Mountain goats, on the mountains; rabbits, only on the low ground; detailed bodies with fur for all creatures.
-- Side panel for what is clicked (tree, house or creature), "Next gorilla", "Next human", "Next goat" and "Next rabbit" buttons, population graph at
+- Panel on the left, under the counters, for what is clicked (tree, house or creature), "Next gorilla", "Next human", "Next goat" and "Next rabbit" buttons, population graph at
   the bottom with a filter per species.
 - Selecting a creature locks the camera on it; only Z or S frees it.
 - The field of view of the selected gorilla or human is drawn on the ground (yellow: seen, red: hidden).
-- All settings are in `parameters.json`.
+- All settings are in `IA/parameters.json`; most of those of the creatures are read again while the game runs.
+- Log of the game, chat panel on the right, and local AI that answers and proposes settings: see `IA/README.md`.
 
 ## Rules given by the user
 
 - Never modify the older C# project: read only.
-- All settings go in `parameters.json`; code is sorted by role in `core`, `backend`, `creatures`, `frontend`.
+- All settings go in `IA/parameters.json`; code is sorted by role in `core`, `assistant`, `backend`, `creatures`, `frontend`.
+- The local AI must never go outside the folder `IA` (asked as important by the user).
 - Each species has its own behaviour, more species and objects will come.
 - Answers in plain, concise English. Say what was not checked.
-- No commit or push unless asked. The project is not in git yet (proposed, no answer).
+- No commit or push unless asked. The project is in git since the first commit of the user.
 
 ## Decisions, and why
 
@@ -58,14 +60,21 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
 - `house_clearing` is 5 instead of 3.6 in the older game, because houses are solid here.
 - **Gorillas never attack first** (asked by the user, unlike the older game): an adult only goes for a
   human that it sees coming to attack it (`Sighting::prey`). `humans_test` checks it.
-- **Groups of humans always attack** (asked by the user): a couple, or a mother with at least one child
-  near her, goes for any gorilla it sees, unless it is starving. Humans alone avoid gorillas.
+- **Hunting is an option, off by default** (asked by the user 2026-12-31; before, groups always attacked
+  gorillas): `humans.hunt_gorillas`, `hunt_goats`, `hunt_rabbits`. Only groups hunt: a couple, or a
+  mother with at least one child near her, not starving. Humans alone always avoid gorillas. Chance of
+  one human: 10 % gorilla, 50 % goat, 80 % rabbit, plus `fighter_chance` for each other one. My
+  choices: groups that do not hunt gorillas ignore them; goats and rabbits only when the group has
+  nothing else to do, only adults, no danger and no reward; one that escapes runs to another home and
+  cannot be hunted on its way. `Fights` sees the three species through the class `Prey`.
 - **Only couples build or repair houses** (asked by the user). A human alone only rests in a built one.
 - **Mothers** (asked by the user, gorillas and humans): a mother dies in the step when her children
   become adults if there are a son and a daughter among those born together (`endMothers()`).
   Otherwise she lives on and can have others. If she also has younger children, they grow up alone.
 - **Names of humans** (asked by the user): `Names` joins syllables, with its own random numbers. The
   children have the family name of their mother. The panel is 330 wide so that the longest one fits.
+- **Panel** (asked by the user): under the text at the top left, as high as its content; next to the text
+  if the window is too low (`Hud::drawPanel`).
 - **Couples in a family** (asked by the user): never a mother and her son. A brother and a sister
   only under `humans.few_humans` (10) living humans, if no other partner is in sight.
 - **Goats** (asked by the user): live on a mountain, run in the valleys to change mountain, males that
@@ -73,12 +82,12 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
   adult at 5 min. My choices, not asked: a mountain is walkable ground above 20 m; a loser runs away,
   or dies (15 %); a father dies after having children and mothers follow the common rule; only one
   child on a crowded mountain (`crowded_home`), because without food nothing else limited them
-  (hundreds, or none left). Gorillas, humans and birds ignore them. `Walkers::likes()` keeps them home.
+  (hundreds, or none left). They ignore the other species. `Walkers::likes()` keeps them home.
 - **Rabbits** (asked by the user: like the goats, but never on the mountains, same births and deaths):
   same class `Herds`, so a change of the rules applies to both. `Walkers::range_` is a strict limit:
   the low ground in one piece, under `goats.mountain_height`, checked by `rabbits_test`. My choices:
   meadows are squares of 160 m, more than 8 rabbits in one means one child, size 0.45 (larger than
-  real, to be visible), they always run between meadows, the other species ignore them.
+  real, to be visible), they always run between meadows, they ignore the other species.
 - **Bodies** (asked by the user: more triangles, more beautiful, never below 24 fps): `Sculpture` and
   `Bodies.cpp`, two levels of detail. The ground was not simplified: it was not needed.
 - **Houses** (asked by the user: more triangles): `Buildings.cpp`, 70 000 to 127 000 triangles near
@@ -87,10 +96,33 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
   forgets the rest. Curves closer than `point_distance` to the pointer get a label.
 - Gorillas have 1 to 3 children: both limits were raised so that they do not die out.
 
+- **AI through files** (asked by the user): the game and the AI only share the files of `IA`. No network and
+  no waiting: a slow or stopped AI never slows the game. A wrong `parameters.json` changes nothing and the
+  game says why in the chat. A new setting is live if its section is in `LiveParameters::isLive()`; add
+  it to the exceptions there and in `IA/README.md` if it only matters at the start.
+- **Local AI** (asked by the user 2026-12-31, who chose the model and that it asks before each change):
+  Qwen3.5 2B Q4_K_M, run by llama.cpp 1.2.0 in the program `companion`, installed by `tools/install_ai.sh` in
+  `IA/engine` (not in git). 4B is too large for this computer (8 GB). `AiProcess` starts it with
+  `bwrap`: only `IA` and 5 libraries are visible, `engine` read only, no network. Never start it unlocked.
+- The model only writes a text and names of known settings with values (grammar). `companion` calculates
+  the facts (`Story`), checks each change (`Changes::whyNot`), understands yes or no, and writes the file. It
+  shows the meaning of each setting, because the words of the model may be wrong.
+- Two corrections without the model (asked by the user): `answerNumbers()` in `Story` answers "how many" and
+  "how are the ..." from the log; `wishesIn()` in `Words` finds clear requests (more or fewer of a species),
+  and a change that `effectOn()` knows to go the other way is dropped. If nothing is left, `usualChange()`
+  proposes one. When in doubt both leave the message to the model. A new species or setting: complete them.
+- The model has a recurrent part: its memory cannot be cut, so the state after the instructions is saved
+  (`IA/cache`) and restored for each question. Changing the instructions means one minute of reading:
+  run the companion with `--learn`, as the script does. Only the last exchange is given again:
+  with more, it repeats its old answers. Its known mistakes: wrong reasons, sometimes a useless setting.
+
 ## Measures (2026-12-29, Intel Iris Plus, 1920x1010)
 
 | What | Time |
 | --- | --- |
+| AI: ready / answer / first reading of the instructions | 3 to 10 s / 15 to 30 s with the game / 35 to 60 s alone |
+| AI: memory | 2.0 GB |
+| Whole game on a hot computer (2026-12-31): no AI / AI waiting / AI thinking | about 41 / 41 / 32 fps |
 | Usual frame, graphics chip | 4.5 to 7.2 ms, of 16.7 available at 60 fps |
 | of which ground / trees | 1 to 3.3 / 1 to 2.2 ms |
 | Frame that redraws a shadow map | 8 to 12.3 ms (15.7 to 17.5 in the open views before the optimisation) |
@@ -108,10 +140,12 @@ Turning off antialiasing (`msaa_samples` 0) saves 1.5 ms; smaller shadow maps 0.
 
 ## Known points
 
+- On a hot computer, the game alone falls to 23 to 30 fps between 45 and 75 s, with freezes of 0.2 s (2026-12-31,
+  seed 7). Perhaps the goats and the rabbits: their steps are the slowest at that time (27 ms alone). Not studied.
 - Balance after 90 min, since mothers of a son and a daughter die and siblings can be a couple
   (4 islands, 2026-12-30): 2 to 9 humans (7 to 32 before, on 6 islands), 12 to 19 gorillas. On two
   islands only 2 or 3 humans are left: they are close to dying out. Results change a lot from one
-  island to another. The user does not want it balanced again (2026-12-30): do not propose it.
+  island to another. Measured with the hunt of the gorillas, now off by default. The user does not want it balanced again (2026-12-30): do not propose it.
   Goats: 30 to 80 after 60 min on 3 islands. Rabbits: 60 to 105 after 40 min on 3 islands.
   To change it:
   `humans.alone_chance`, `fighter_chance`, `life_per_fruit`, or the children of the gorillas.
@@ -126,13 +160,14 @@ Turning off antialiasing (`msaa_samples` 0) saves 1.5 ms; smaller shadow maps 0.
 
     cmake -S . -B build && cmake --build build
     ctest --test-dir build -j4                      # about 100 s
-    build/humans_test parameters.json 4 60          # seed, minutes
+    build/humans_test IA/parameters.json 4 60 all      # seed, minutes, hunted: gorillas (default), all, none
     build/sdl_idle_game --parameters FILE           # another settings file
+    # the folder of FILE then receives the log and the chat
     SDL_VIDEO_DRIVER=offscreen build/sdl_idle_game --screenshot F.bmp   # picture without a window
 
 - F5 in the editor builds and runs (`.vscode/`).
 - A new setting: struct in `core/Parameters.hpp`, `READ(...)` in `Parameters.cpp`, same key in
-  `parameters.json`. A missing key stops the game with a message.
+  `IA/parameters.json`. A missing key stops the game with a message.
 - A new species: see the top of `backend/Simulation.hpp`. Put it at the end of `species_`, because
   the graph gives colors in that order; add a color in `graph` if it has new curves.
 - A new OpenGL function: add it to the list in `frontend/Gl.hpp`.
@@ -145,7 +180,6 @@ Turning off antialiasing (`msaa_samples` 0) saves 1.5 ms; smaller shadow maps 0.
 
 ## Ideas for later
 
-- Git with a first commit.
 - Trees that grow again.
 - Something for the player to do: so far, one only watches.
 - Saving the game, and progress while it is closed.

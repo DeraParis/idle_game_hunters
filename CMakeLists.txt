@@ -15,7 +15,13 @@ find_package(Threads REQUIRED)
 # Simulation code: no SDL or OpenGL, so it can be tested without a window.
 add_library(world STATIC
   src/core/Parameters.cpp
+  src/assistant/Chat.cpp
+  src/assistant/GameLog.cpp
+  src/assistant/LiveParameters.cpp
   src/backend/Census.cpp
+  src/companion/Changes.cpp
+  src/companion/Story.cpp src/companion/Words.cpp
+  src/companion/Words.cpp
   src/backend/Forest.cpp
   src/backend/Territories.cpp
   src/backend/Paths.cpp
@@ -40,13 +46,16 @@ target_include_directories(world SYSTEM PUBLIC third_party)
 target_link_libraries(world PUBLIC Threads::Threads)
 target_compile_options(world PRIVATE -Wall -Wextra)
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")  # false alarm of GCC inside the JSON library
-  set_source_files_properties(src/core/Parameters.cpp PROPERTIES COMPILE_OPTIONS -Wno-array-bounds)
+  set_source_files_properties(src/core/Parameters.cpp src/assistant/Chat.cpp src/assistant/GameLog.cpp src/assistant/LiveParameters.cpp src/companion/Changes.cpp src/companion/Story.cpp src/companion/Words.cpp
+    PROPERTIES COMPILE_OPTIONS -Wno-array-bounds)
 endif()
 
 add_executable(sdl_idle_game
   src/main.cpp
+  src/frontend/AiProcess.cpp
   src/frontend/Bodies.cpp
   src/frontend/Buildings.cpp
+  src/frontend/ChatPanel.cpp
   src/frontend/Gl.cpp
   src/frontend/Graph.cpp
   src/frontend/Hud.cpp
@@ -58,9 +67,23 @@ add_executable(sdl_idle_game
 target_link_libraries(sdl_idle_game PRIVATE world SDL3::SDL3 SDL3_ttf::SDL3_ttf)
 target_compile_options(sdl_idle_game PRIVATE -Wall -Wextra)
 
+# The AI, only if tools/install_ai.sh has installed its engine.
+set(ENGINE ${CMAKE_SOURCE_DIR}/IA/engine)
+if(EXISTS ${ENGINE}/lib/libllama.a)
+  add_executable(companion src/companion/main.cpp src/companion/Brain.cpp)
+  target_include_directories(companion SYSTEM PRIVATE ${ENGINE}/include)
+  target_link_libraries(companion PRIVATE world ${ENGINE}/lib/libllama.a ${ENGINE}/lib/libggml.a ${ENGINE}/lib/libggml-cpu.a ${ENGINE}/lib/libggml-base.a ${CMAKE_DL_LIBS})
+  target_compile_options(companion PRIVATE -Wall -Wextra)
+  set_target_properties(companion PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${ENGINE})
+endif()
+
 enable_testing()
-foreach(test world_test birds_test goats_test gorillas_test humans_test rabbits_test simulation_test trees_test)
+foreach(test assistant_test world_test birds_test goats_test gorillas_test humans_test rabbits_test simulation_test trees_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE world)
-  add_test(NAME ${test} COMMAND ${test} ${CMAKE_SOURCE_DIR}/parameters.json)
+  add_test(NAME ${test} COMMAND ${test} ${CMAKE_SOURCE_DIR}/IA/parameters.json)
+endforeach()
+# By default, it only runs with the hunt of the gorillas.
+foreach(hunted all none)
+  add_test(NAME humans_test_${hunted} COMMAND humans_test ${CMAKE_SOURCE_DIR}/IA/parameters.json 4 15 ${hunted})
 endforeach()

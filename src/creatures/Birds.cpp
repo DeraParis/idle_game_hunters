@@ -19,6 +19,12 @@ Vec3 centerOf(const Flock& flock) {
 
 }  // namespace
 
+void Birds::apply(const Parameters& p) {
+    const float wingspan = p_.wingspan;  // the bodies are already drawn with it
+    p_ = p.birds;
+    p_.wingspan = wingspan;
+}
+
 Birds::Birds(const Parameters& p, const World& world)
     : p_(p.birds), simulation_(p.simulation), islandRadius_(p.terrain.island_radius),
       ceiling_(p.terrain.sea_level + p.mountains.height * p.birds.ceiling_mountain_ratio),

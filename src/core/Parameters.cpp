@@ -45,7 +45,8 @@ READ(GorillaParameters, initial_males, initial_females, min_children, max_childr
      child_meal_delay, mother_wants_fruit, child_range, attack_distance, give_up_distance, eat_time, pick_time,
      mating_time, body_time)
 READ(HumanParameters, initial_males, initial_females, min_children, max_children, few_humans, initial_life,
-     life_per_fruit, growth_time, alone_chance, fighter_chance,
+     life_per_fruit, growth_time, hunt_gorillas, hunt_goats, hunt_rabbits,
+     alone_chance, fighter_chance, goat_alone_chance, rabbit_alone_chance,
      trees_per_house, trees_per_repair, ruin_delay, tired_after, rest_time, starving, healthy,
      satisfied, turn_back_life, desperate, run_speed, help_distance, avoid_distance,
      meeting_distance, lost_distance, house_distance, wood_distance, family_distance,
@@ -70,14 +71,24 @@ READ(SightParameters, seen_color, hidden_color, opacity)
 READ(DetailParameters, terrain_distance, tree_distance, creature_distance, house_distance)
 READ(HudParameters, show_fps, show_timings, font, fps_update_seconds, text_size, title_size, margin,
      panel_width, panel_opacity, button_opacity, panel_color, text_color)
+READ(AssistantParameters, run_ai, ai_threads, log_seconds, chat_width, player_color, ai_color)
 READ(GraphParameters, height, text_size, sample_seconds, window_minutes, point_distance, shown_at_start, colors)
 READ(ColorParameters, sky_top, sky_horizon, sand, grass, dry_grass, rock, snow, snow_height,
      sand_height, sea_shallow, sea_deep, river, trunk, plain_tree_foliage, fruit_tree_foliage,
      foliage_variation)
 READ(Parameters, window, controls, camera, terrain, mountains, rivers, trees, fruits, simulation,
      creatures, gorillas, humans, goats, rabbits, birds, lighting,
-     sight, detail, hud, graph, colors)
+     sight, detail, hud, assistant, graph, colors)
 #undef READ
+
+// Nothing in these sections has a meaning under 0, and a huge number would freeze the game.
+static void checkNumbers(const nlohmann::json& j, const std::string& path) {
+    if (j.is_structured()) {
+        for (const auto& [key, value] : j.items()) checkNumbers(value, path + "." + key);
+    } else if (j.is_number() && (j.get<double>() < 0 || j.get<double>() > 1e5)) {
+        throw std::runtime_error(path + " must be between 0 and 100000");
+    }
+}
 
 static void validate(const Parameters& p) {
     const auto require = [](bool ok, const char* message) {
@@ -96,6 +107,10 @@ static void validate(const Parameters& p) {
             "detail: distances must be > 0");
     require(p.hud.text_size > 0 && p.hud.title_size > 0 && p.hud.fps_update_seconds > 0,
             "hud: text_size, title_size and fps_update_seconds must be > 0");
+    require(p.hud.font.find("..") == std::string::npos && !p.hud.font.starts_with('/'), "hud.font must be inside the folder of the game");
+    require(p.assistant.ai_threads >= 1 && p.assistant.ai_threads <= 64, "assistant.ai_threads must be between 1 and 64");
+    require(p.assistant.log_seconds >= 1 && p.assistant.chat_width >= 200 && p.assistant.chat_width <= 1000,
+            "assistant: need log_seconds >= 1 and 200 <= chat_width <= 1000");
     require(p.graph.height > 0 && p.graph.text_size > 0 && p.graph.sample_seconds > 0 && p.graph.window_minutes >= 1 && p.graph.point_distance >= 0,
             "graph: height, text_size and sample_seconds must be > 0, window_minutes >= 1 and point_distance >= 0");
     require(p.mountains.radius > 0, "mountains.radius must be > 0");
@@ -115,6 +130,16 @@ static void validate(const Parameters& p) {
     require(p.creatures.updates_per_second >= 10, "creatures.updates_per_second must be >= 10");
     require(p.creatures.view_angle > 0 && p.creatures.view_angle <= 360 && p.creatures.view_distance > 0,
             "creatures: view_angle must be between 0 and 360, and view_distance > 0");
+    require(p.creatures.view_distance <= 300, "creatures.view_distance must be <= 300");
+    require(p.creatures.walk_speed > 0 && p.creatures.hurry_speed > 0 && p.creatures.stroll_speed > 0 && p.creatures.turn_speed > 0 &&
+                p.creatures.scan_speed > 0 && p.creatures.walked_radius > 0,
+            "creatures: speeds and walked_radius must be > 0");
+    // More would fill the island and stop the game.
+    for (const int most : {p.gorillas.max_children, p.humans.max_children, p.goats.max_children, p.rabbits.max_children})
+        require(most <= 10, "max_children must be <= 10");
+    for (const int first : {p.gorillas.initial_males, p.gorillas.initial_females, p.humans.initial_males, p.humans.initial_females, p.goats.initial_males,
+                            p.goats.initial_females, p.rabbits.initial_males, p.rabbits.initial_females, p.birds.flock_count, p.birds.max_per_flock})
+        require(first <= 200, "initial_males, initial_females, flock_count and max_per_flock must be <= 200");
     require(p.creatures.memory_time > 0, "creatures.memory_time must be > 0");
     require(p.sight.opacity >= 0 && p.sight.opacity <= 1, "sight.opacity must be between 0 and 1");
     require(p.creatures.max_slope > 0 && p.creatures.max_slope < 89, "creatures.max_slope must be between 0 and 89");
@@ -123,6 +148,8 @@ static void validate(const Parameters& p) {
     require(p.gorillas.growth_time > 0, "gorillas.growth_time must be > 0");
     require(p.humans.min_children >= 0 && p.humans.min_children <= p.humans.max_children,
             "humans: need 0 <= min_children <= max_children");
+    for (const float chance : {p.humans.alone_chance, p.humans.fighter_chance, p.humans.goat_alone_chance, p.humans.rabbit_alone_chance})
+        require(chance >= 0 && chance <= 1, "humans: alone_chance, fighter_chance, goat_alone_chance and rabbit_alone_chance must be between 0 and 1");
     require(p.humans.few_humans >= 0, "humans: few_humans must be >= 0");
     require(p.humans.growth_time > 0 && p.humans.head_period > 0, "humans: growth_time and head_period must be > 0");
     require(p.humans.trees_per_house >= 1 && p.humans.trees_per_repair >= 1 && p.humans.trees_per_repair <= p.humans.trees_per_house,
@@ -154,13 +181,20 @@ static void validate(const Parameters& p) {
             "camera.collision_radius is too small for near_plane: the view would clip into surfaces");
 }
 
+Parameters parseParameters(const std::string& text) {
+    const auto json = nlohmann::json::parse(text);
+    for (const char* section : {"fruits", "simulation", "creatures", "gorillas", "humans", "goats", "rabbits", "birds"})
+        if (json.contains(section)) checkNumbers(json[section], section);
+    const auto p = json.get<Parameters>();
+    validate(p);
+    return p;
+}
+
 Parameters loadParameters(const std::string& path) {
     std::ifstream file(path);
     if (!file) throw std::runtime_error("cannot open " + path);
     try {
-        const auto p = nlohmann::json::parse(file).get<Parameters>();
-        validate(p);
-        return p;
+        return parseParameters(std::string(std::istreambuf_iterator<char>(file), {}));
     } catch (const std::exception& e) {
         throw std::runtime_error(path + ": " + e.what());
     }

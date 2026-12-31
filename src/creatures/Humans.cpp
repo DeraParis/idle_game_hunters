@@ -95,7 +95,7 @@ void Humans::addTo(CreatureGrid& grid) const {
     for (const Human& h : humans_)
         if (h.isAlive() && !h.isInHouse())
             grid.add({Kind::Human, h.position, (h.position - h.previous.position) * (1 / step_), h.id, h.canBeAttacked(),
-                      h.state == State::GoingToGorilla ? h.prey : 0});
+                      h.state == State::GoingToPrey && h.preyKind == Kind::Gorilla ? h.prey : 0});
 }
 
 void Humans::update(float dt, const Frame& frame) {
@@ -171,7 +171,7 @@ void Humans::live(Human& h, float seconds) {
         liveAsFollower(h, *partnerOf(h), seconds);
     } else if (h.state == State::AvoidingGorilla) {
         avoid(h, seconds);
-    } else if (!meetsGorilla(h)) {
+    } else if (!meetsPrey(h)) {
         liveAsLeader(h, seconds);
     }
 }
@@ -230,11 +230,11 @@ void Humans::liveAsLeader(Human& h, float seconds) {
             break;
         }
 
-        case State::GoingToGorilla: {
-            const Sighting* prey = gorilla(h.prey);
-            if (!prey || life(h) < p_.starving || length(h.position - prey->position) > common_.view_distance * 1.5f) enterFirstState(h);
-            else if (walk(h, size, flat(prey->position), 2.5f, p_.run_speed, seconds)) frame_->actions.attack(prey->id, h.id);
-            else if (givesUp(h, creatureKey(Kind::Gorilla, prey->id))) enterFirstState(h);
+        case State::GoingToPrey: {
+            const Sighting* target = prey(h);
+            if (!target || life(h) < p_.starving || length(h.position - target->position) > common_.view_distance * 1.5f) enterFirstState(h);
+            else if (walk(h, size, flat(target->position), 2.5f, p_.run_speed, seconds)) frame_->actions.attack(h.preyKind, h.prey, h.id);
+            else if (givesUp(h, creatureKey(h.preyKind, h.prey))) enterFirstState(h);
             break;
         }
 
@@ -464,49 +464,68 @@ std::vector<Human*> Humans::childrenWith(const Human& mother) {
     return children;
 }
 
-// ---- Gorillas
+// ---- Hunting
 
-const Sighting* Humans::gorilla(int id) const {
-    const Sighting* found = frame_->creatures.find(Kind::Gorilla, id);
+bool Humans::hunts(Kind kind) const {
+    return (kind == Kind::Gorilla && p_.hunt_gorillas) || (kind == Kind::Goat && p_.hunt_goats) || (kind == Kind::Rabbit && p_.hunt_rabbits);
+}
+
+bool Humans::isGroup(const Human& h) { return h.partner || !childrenWith(h).empty(); }
+
+const Sighting* Humans::prey(const Human& h) const {
+    const Sighting* found = frame_->creatures.find(h.preyKind, h.prey);
     return found && found->canBeAttacked ? found : nullptr;
 }
 
-const Sighting* Humans::nearestGorilla(const Human& h) const {
-    int found = 0;
+const Sighting* Humans::nearestPrey(const Human& h, const std::function<bool(Kind)>& accepts) const {
+    const Sighting* found = nullptr;
     float nearest = common_.view_distance;
     frame_->creatures.visitNear(h.position, nearest, [&](const Sighting& other) {
-        if (other.kind != Kind::Gorilla || !other.canBeAttacked) return;
+        if (!other.canBeAttacked || !accepts(other.kind)) return;
         const float distance = length(flat(other.position) - flat(h.position));
-        if (distance >= nearest || isIgnored(h, creatureKey(Kind::Gorilla, other.id)) || !sees(h, scale(h), other.position + Vec3{0, 1.2f, 0})) return;
+        if (distance >= nearest || isIgnored(h, creatureKey(other.kind, other.id)) || !sees(h, scale(h), other.position + Vec3{0, 1.2f, 0})) return;
         nearest = distance;
-        found = other.id;
+        found = &other;
     });
-    return found ? gorilla(found) : nullptr;
+    return found;
 }
 
-// A group, which is a couple or a mother with children, attacks the gorilla that it sees, whatever
-// it was doing, unless it is starving. A human alone avoids it. True if the human now does one or
-// the other.
-bool Humans::meetsGorilla(Human& h) {
-    if (h.state == State::Resting || h.state == State::GoingToGorilla || time_ < h.nextDangerLook) return false;
+void Humans::takePrey(Human& h, const Sighting& prey, State state) const {
+    h.prey = prey.id;
+    h.preyKind = prey.kind;
+    enter(h, state);
+}
+
+// What a human does when it sees a gorilla, a goat or a rabbit. True if it now hunts or runs away.
+// A group goes for a gorilla whatever it was doing, unless it is starving, and for a goat or a rabbit
+// when it has nothing else to do. A human alone avoids the gorillas and ignores the others.
+bool Humans::meetsPrey(Human& h) {
+    if (h.state == State::Resting || h.state == State::GoingToPrey || time_ < h.nextDangerLook) return false;
     h.nextDangerLook = time_ + 0.2;
-    const Sighting* seen = nearestGorilla(h);
-    if (!seen) return false;
-    if (life(h) >= p_.starving && (h.partner || !childrenWith(h).empty())) {
-        h.prey = seen->id;
-        enter(h, State::GoingToGorilla);
-        return true;
+    const bool isHealthy = life(h) >= p_.starving, group = isGroup(h);
+    if (const Sighting* seen = nearestPrey(h, [](Kind kind) { return kind == Kind::Gorilla; })) {
+        if (group && isHealthy && p_.hunt_gorillas) {
+            takePrey(h, *seen, State::GoingToPrey);
+            return true;
+        }
+        const float distance = length(seen->position - h.position);
+        const bool ignores = h.partner || (group && !p_.hunt_gorillas);  // it never attacks first
+        if (!ignores && distance <= p_.avoid_distance && (h.lifeLeft >= p_.desperate || distance <= p_.help_distance)) {
+            takePrey(h, *seen, State::AvoidingGorilla);
+            return true;
+        }
     }
-    const float distance = length(seen->position - h.position);
-    if (h.partner || distance > p_.avoid_distance || (h.lifeLeft < p_.desperate && distance > p_.help_distance)) return false;
-    h.prey = seen->id;
-    enter(h, State::AvoidingGorilla);
+    const bool isIdle = h.state == State::Hunting || h.state == State::WaitingForMale || h.state == State::LeavingFamily;
+    if (!group || !isHealthy || !isIdle || (!p_.hunt_goats && !p_.hunt_rabbits)) return false;
+    const Sighting* seen = nearestPrey(h, [&](Kind kind) { return kind != Kind::Gorilla && hunts(kind); });
+    if (!seen) return false;
+    takePrey(h, *seen, State::GoingToPrey);
     return true;
 }
 
 // Runs away from the gorilla, then goes on with a path that does not pass near it.
 void Humans::avoid(Human& h, float seconds) {
-    const Sighting* enemy = gorilla(h.prey);
+    const Sighting* enemy = prey(h);
     const bool isChased = enemy && enemy->prey == h.id;
     if (!enemy || (!isChased && length(enemy->position - h.position) > common_.view_distance)) {
         enterFirstState(h);
@@ -537,11 +556,11 @@ Vec2 Humans::refuge(const Human& h) {
     return best ? *best : wayOut(h);
 }
 
-// Turns to the gorilla, and joins the others if it is not next to it. Fights decides who wins.
+// Turns to the prey, and joins the others if it is not next to it. Fights decides who wins.
 void Humans::fight(Human& h, float seconds) {
     h.walking = true;
     h.walkPhase += 14 * seconds;
-    const Sighting* enemy = frame_->creatures.find(Kind::Gorilla, h.prey);
+    const Sighting* enemy = frame_->creatures.find(h.preyKind, h.prey);
     if (!enemy) return;
     h.yaw = towards(h.position, enemy->position);
     if (length(enemy->position - h.position) <= 2.5f) return;
@@ -558,7 +577,7 @@ bool Humans::isAlive(int id) const {
     return h && h->isAlive();
 }
 
-std::vector<int> Humans::startFighting(int id, int gorilla) {
+std::vector<int> Humans::startFighting(int id, Kind kind, int prey) {
     Human& first = *find(id);
     std::vector<Human*> fighters = childrenWith(first);
     fighters.insert(fighters.begin(), &first);
@@ -567,7 +586,8 @@ std::vector<int> Humans::startFighting(int id, int gorilla) {
     std::vector<int> ids;
     for (Human* h : fighters) {
         enter(*h, State::Fighting);
-        h->prey = gorilla;
+        h->prey = prey;
+        h->preyKind = kind;
         ids.push_back(h->id);
     }
     return ids;
@@ -792,14 +812,15 @@ std::optional<Description> Humans::describe(int id) const {
     const bool male = h->sex == Sex::Male;
     Description d;
     d.title = h->firstName + " " + h->familyName;
+    const std::string prey = h->preyKind == Kind::Gorilla ? "gorilla" : h->preyKind == Kind::Goat ? "goat" : "rabbit";
     d.rows.push_back({"Human", h->isAdult() ? (male ? "Man" : "Woman") : (male ? "Boy" : "Girl")});
     switch (h->state) {
         case State::SearchingFemale: d.state = "Looking for a woman"; break;
         case State::GoingToFemale: d.state = "Going to a woman"; break;
         case State::WaitingForMale: d.state = "Waiting for a man"; break;
         case State::LeavingFamily: d.state = "Leaving her family"; break;
-        case State::Hunting: d.state = "Looking for a gorilla"; break;
-        case State::GoingToGorilla: d.state = "Attacking a gorilla"; break;
+        case State::Hunting: d.state = p_.hunt_gorillas || p_.hunt_goats || p_.hunt_rabbits ? "Looking for prey" : "Exploring the island"; break;
+        case State::GoingToPrey: d.state = "Hunting a " + prey; break;
         case State::Following: d.state = "Following her partner"; break;
         case State::GrowingUp: {
             const Human* mother = find(h->mother);
@@ -807,7 +828,7 @@ std::optional<Description> Humans::describe(int id) const {
             break;
         }
         case State::AvoidingGorilla: d.state = "Avoiding a gorilla"; break;
-        case State::Fighting: d.state = "Fighting a gorilla"; break;
+        case State::Fighting: d.state = "Fighting a " + prey; break;
         case State::SearchingFood: d.state = "Looking for food"; break;
         case State::GoingToFood: d.state = "Going to a fruit tree"; break;
         case State::Eating: d.state = "Eating a fruit"; break;

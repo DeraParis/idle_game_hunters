@@ -4,7 +4,7 @@
 
 #include "core/Math.hpp"
 
-// Mirrors parameters.json. There are no defaults here: a missing key is an error,
+// Mirrors IA/parameters.json. There are no defaults here: a missing key is an error,
 // so the JSON file always shows the full set of values in use.
 
 struct WindowParameters {
@@ -106,7 +106,9 @@ struct HumanParameters {
     int few_humans;                      // below this number, brothers and sisters can be a couple
     float initial_life, life_per_fruit;  // also of a new adult
     float growth_time;
+    bool hunt_gorillas, hunt_goats, hunt_rabbits;  // what the groups go for
     float alone_chance, fighter_chance;  // to win a fight: alone, and added by each other fighter
+    float goat_alone_chance, rabbit_alone_chance;  // the same as alone_chance, for the other prey
     int trees_per_house, trees_per_repair;
     float ruin_delay;        // an empty house becomes a ruin
     float tired_after, rest_time;
@@ -184,11 +186,20 @@ struct DetailParameters {
 
 struct HudParameters {
     bool show_fps, show_timings;
-    std::string font;  // looked for like parameters.json
+    std::string font;  // inside the folder of the game
     float fps_update_seconds, text_size, title_size, margin;
     float panel_width, panel_opacity, button_opacity;
     Vec3 panel_color;
     Vec3 text_color;
+};
+
+// Exchange with the AI, through the files of the folder IA.
+struct AssistantParameters {
+    bool run_ai;        // starts with the game, if it is installed
+    int ai_threads;     // more = faster answers, but fewer images per second while it thinks
+    float log_seconds;  // between two lines about the populations
+    float chat_width;
+    Vec3 player_color, ai_color;
 };
 
 // Panel at the bottom of the window.
@@ -228,9 +239,11 @@ struct Parameters {
     SightParameters sight;
     DetailParameters detail;
     HudParameters hud;
+    AssistantParameters assistant;
     GraphParameters graph;
     ColorParameters colors;
 };
 
 // Throws std::runtime_error with a readable message if the file is missing or invalid.
 Parameters loadParameters(const std::string& path);
+Parameters parseParameters(const std::string& json);  // the same, from the content of a file

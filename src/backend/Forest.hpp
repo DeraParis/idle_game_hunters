@@ -59,6 +59,8 @@ public:
 
     const std::vector<Tree>& trees() const { return trees_; }  // a tree's id is its index
 
+    // For the next fruits; those that are on the trees keep their time.
+    void setFruitTimes(double life, double regrow) { fruitLife_ = life, fruitRegrow_ = regrow; }
     // Lets fruits fall and grow.
     void update(double dt);
     // Seconds until the fruit falls, or until the next one is ready.

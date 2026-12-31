@@ -4,9 +4,20 @@
 
 Simulation::Simulation(const Parameters& p)
     : world_(p), grid_(p.terrain.size), gorillas_(p, world_), birds_(p, world_),
-      humans_(p, world_), goats_(p, world_), rabbits_(p, world_), fights_(p, gorillas_, humans_), species_{&gorillas_, &birds_, &humans_, &goats_, &rabbits_},
+      humans_(p, world_), goats_(p, world_), rabbits_(p, world_), fights_(p, humans_, gorillas_, goats_, rabbits_),
+      species_{&gorillas_, &birds_, &humans_, &goats_, &rabbits_},
       census_(p.graph.sample_seconds, 60 * p.graph.window_minutes),
       seconds_(species_.size()) {}
+
+void Simulation::apply(const Parameters& p) {
+    world_.forest.setFruitTimes(p.fruits.life_seconds, p.fruits.regrow_seconds);
+    gorillas_.apply(p);
+    birds_.apply(p);
+    humans_.apply(p);
+    goats_.apply(p, p.goats);
+    rabbits_.apply(p, p.rabbits);
+    fights_.apply(p);
+}
 
 void Simulation::update(float dt, Vec3 cameraPosition, Vec3 cameraVelocity) {
     grid_.clear();

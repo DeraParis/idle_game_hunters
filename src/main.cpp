@@ -3,12 +3,18 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <future>
 #include <memory>
 #include <stdexcept>
 
+#include "assistant/Chat.hpp"
+#include "assistant/GameLog.hpp"
+#include "assistant/LiveParameters.hpp"
 #include "backend/Simulation.hpp"
+#include "frontend/AiProcess.hpp"
 #include "frontend/Camera.hpp"
+#include "frontend/ChatPanel.hpp"
 #include "frontend/Gl.hpp"
 #include "frontend/Graph.hpp"
 #include "frontend/Hud.hpp"
@@ -28,8 +34,9 @@ std::string hudText(const HudParameters& p, int fps, Simulation& simulation) {
     }
     int built = 0, ruins = 0;
     for (const House& house : simulation.world().houses) built += house.isBuilt(), ruins += house.isRuin();
-    text += "Houses " + std::to_string(built) + ", ruins " + std::to_string(ruins) + "\nGorillas killed " +
-            std::to_string(simulation.fights().gorillasKilled()) + "\n";
+    text += "Houses " + std::to_string(built) + ", ruins " + std::to_string(ruins) + "\n";
+    for (const auto& [kind, name] : {std::pair{Kind::Gorilla, "Gorillas"}, {Kind::Goat, "Goats"}, {Kind::Rabbit, "Rabbits"}})
+        if (const int killed = simulation.fights().killed(kind)) text += std::string(name) + " killed " + std::to_string(killed) + "\n";
     return text;
 }
 
@@ -82,7 +89,9 @@ void run(int argc, char** argv) {
     }
 
     const Sdl sdl;
-    const Parameters parameters = loadParameters(parametersPath.empty() ? findFile("parameters.json") : parametersPath);
+    if (parametersPath.empty()) parametersPath = findFile("IA/parameters.json");
+    LiveParameters liveParameters(parametersPath);
+    const Parameters parameters = loadParameters(parametersPath);
     const Controls controls(parameters.controls);
     const Window window(parameters.window);
     SDL_Log("OpenGL %s on %s", reinterpret_cast<const char*>(gl::GetString(GL_VERSION)),
@@ -114,10 +123,21 @@ void run(int argc, char** argv) {
     };
     Next nexts[] = {{&simulation->gorillas()}, {&simulation->humans()}, {&simulation->goats()}, {&simulation->rabbits()}};
     hud.setButtons({"Next gorilla", "Next human", "Next goat", "Next rabbit"});
+
+    // The AI only knows the files next to the parameters. A game that takes a picture does not write them.
+    const std::filesystem::path folder = std::filesystem::absolute(parametersPath).parent_path();
+    Chat chat(folder);
+    ChatPanel chatPanel(parameters.assistant, parameters.hud);
+    std::optional<GameLog> log;
+    if (screenshotPath.empty()) log.emplace(folder, parameters.terrain.seed, parameters.assistant.log_seconds);
+
+    std::optional<AiProcess> ai;
+    if (log && parameters.assistant.run_ai) ai.emplace(folder);
+
     const Uint64 start = SDL_GetTicksNS();
     Uint64 previous = start;
     for (bool running = true; running;) {
-        const Requests requests = readEvents(controls);
+        const Requests requests = readEvents(controls, chatPanel.isTyping());
         if (requests.quit) running = false;
 
         const Uint64 now = SDL_GetTicksNS();
@@ -135,14 +155,33 @@ void run(int argc, char** argv) {
         const float viewAspect = float(windowWidth) / viewHeight;
         const auto viewX = [&](float x) { return 2 * x / float(windowWidth) - 1; };
         const auto viewY = [&](float y) { return 1 - 2 * y / viewHeight; };
-        if (requests.zoom != 0 && requests.zoomY < viewHeight) {
+        const bool overChat = chatPanel.covers(requests.zoomX * density, requests.zoomY * density);
+        if (requests.zoom != 0 && overChat) chatPanel.scroll(requests.zoom);
+        else if (requests.zoom != 0 && requests.zoomY < viewHeight) {
             if (locked) camera.zoomTo(selectedPosition, requests.zoom);
             else camera.zoom(requests.zoom, viewX(requests.zoomX), viewY(requests.zoomY), viewAspect, world);
         }
         const bool onGraph = requests.clickY >= viewHeight;
         if (requests.click && onGraph) graph.click(requests.clickX * density, requests.clickY * density);
         const int button = requests.click ? hud.buttonAt(requests.clickX * density, requests.clickY * density) : -1;
-        const bool clicked = requests.click && !onGraph && button < 0 && !hud.panelCovers(requests.clickX, float(windowWidth));
+        const bool onChat = requests.click && chatPanel.covers(requests.clickX * density, requests.clickY * density);
+        if (requests.click) chatPanel.click(requests.clickX * density, requests.clickY * density);
+        if (const std::string message = chatPanel.write(requests); !message.empty()) {
+            if (!chat.send("player", message)) SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "cannot write the chat in %s", folder.string().c_str());
+            if (log) log->note(*simulation, "player", message);
+        }
+        if (chatPanel.isTyping() != SDL_TextInputActive(window.handle)) {
+            if (chatPanel.isTyping()) SDL_StartTextInput(window.handle);
+            else SDL_StopTextInput(window.handle);
+        }
+        const double seconds = double(now - start) * 1e-9;
+        chat.update(seconds);
+        if (const auto update = liveParameters.update(seconds); update && log) {
+            if (update->parameters) simulation->apply(*update->parameters);
+            chat.send("game", update->text);
+            log->note(*simulation, update->parameters ? "settings" : "settings_error", update->text);
+        }
+        const bool clicked = requests.click && !onGraph && !onChat && button < 0 && !hud.panelCovers(requests.clickX * density, requests.clickY * density);
         if (clicked) {
             const Vec3 direction = camera.ray(viewX(requests.clickX), viewY(requests.clickY), viewAspect);
             float distance = world.rayToGround(camera.position(), direction, parameters.camera.far_plane);
@@ -153,7 +192,7 @@ void run(int argc, char** argv) {
             else if (house >= 0) select(-1, house, {});
             else select(-1, -1, creature);
         }
-        const CameraInput input = controls.read();
+        const CameraInput input = chatPanel.isTyping() ? CameraInput{} : controls.read();
         if (input.forward != 0) locked = false;  // the other keys keep the view on the creature
         camera.update(input, dt, world, locked);
         bool jumped = false;
@@ -172,6 +211,7 @@ void run(int argc, char** argv) {
         for (Next& next : nexts)
             if (selected.species == next.species) next.last = selected.id;
         simulation->update(dt, camera.position(), camera.velocity());
+        if (log) log->update(*simulation);
 
         if (selected) {
             if (const auto position = selected.species->positionOf(selected.id)) {
@@ -209,7 +249,8 @@ void run(int argc, char** argv) {
         const bool inside = SDL_GetMouseFocus() == window.handle;
         SDL_GetMouseState(&mouseX, &mouseY);
         painter.begin(width, height);
-        hud.draw(painter, width, sceneHeight, density);
+        hud.draw(painter, std::max(1, width - int(chatPanel.width())), sceneHeight, density);
+        chatPanel.draw(painter, chat, width, sceneHeight, height, density, seconds);
         graph.draw(painter, simulation->census(), width, height, density, inside ? mouseX * density : -1, inside ? mouseY * density : -1);
         painter.end();
         if (!screenshotPath.empty() && measured) {

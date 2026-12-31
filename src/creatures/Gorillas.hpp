@@ -43,9 +43,10 @@ struct Gorilla : Walker {
 // do not eat in time. They never attack a human first: an adult only goes for one that it sees
 // coming to attack it, unless it is busy with a meal or with another gorilla. See Fights for
 // what follows.
-class Gorillas : public Walkers {
+class Gorillas : public Walkers, public Prey {
 public:
     Gorillas(const Parameters& parameters, const World& world);
+    void apply(const Parameters& parameters) { applyCommon(parameters), p_ = parameters.gorillas; }
 
     // Living gorillas, and the bodies that have not disappeared yet.
     const std::vector<Gorilla>& gorillas() const { return gorillas_; }
@@ -65,11 +66,11 @@ public:
     std::optional<Sight> sightOf(int id) const override;
 
     // For Fights.
-    bool canFight(int id) const;
-    bool isAlive(int id) const;
-    void startFighting(int id, int human);
-    void stopFighting(int id);  // goes back to what it did before
-    void kill(int id, const std::string& cause);
+    bool canFight(int id) const override;
+    bool isAlive(int id) const override;
+    void startFighting(int id, int human) override;
+    void stopFighting(int id) override;  // goes back to what it did before
+    void kill(int id, const std::string& cause) override;
 
 private:
     Vec3 middle(const Gorilla& g, Vec3 feet) const { return feet + Vec3{0, 1.1f * scale(g), 0}; }

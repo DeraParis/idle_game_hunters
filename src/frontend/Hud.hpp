@@ -7,7 +7,7 @@
 #include "core/Parameters.hpp"
 #include "frontend/Painter.hpp"
 
-// Content of the side panel.
+// What is said about the selected tree, house or creature.
 struct Panel {
     std::string title;
     std::string subtitle;
@@ -16,15 +16,14 @@ struct Panel {
     std::vector<std::pair<std::string, std::string>> rows;  // name on the left, value on the right
 };
 
-// Buttons and text in the top left corner, frame counter, and side panel on the right.
+// In the top left corner, from top to bottom: buttons, text with the frame counter, and panel of what is selected.
 class Hud {
 public:
     explicit Hud(const HudParameters& parameters) : p_(parameters) {}
 
     void setText(const std::string& text) { corner_.text = text; }  // may have several lines
     void setPanel(const std::optional<Panel>& panel);  // nothing hides it
-    // x: from the left of the window, whose width is given in the same unit.
-    bool panelCovers(float x, float windowWidth) const { return panel_ && x >= windowWidth - p_.panel_width; }
+    bool panelCovers(float x, float y) const { return panel_ && panelArea_.contains(x, y); }  // in pixels
 
     // Buttons in the top left corner.
     void setButtons(const std::vector<std::string>& texts);
@@ -40,14 +39,20 @@ public:
 
 private:
     HudParameters p_;
-    struct Button {
-        Label label;
-        float left = 0, top = 0, right = 0, bottom = 0;  // where it was drawn
+    struct Area {  // where something was drawn
+        float left = 0, top = 0, right = 0, bottom = 0;
+        bool contains(float x, float y) const { return x >= left && x < right && y >= top && y < bottom; }
     };
+    struct Button : Area {
+        Label label;
+    };
+    void drawPanel(const Painter& painter, float cornerTop, float width, float height, float pixelScale);
+
     std::vector<Button> buttons_;
     Label corner_, title_, subtitle_;
     std::vector<std::pair<Label, Label>> rows_;  // may be more than the panel uses
     std::optional<Panel> panel_;
+    Area panelArea_;
     int frames_ = 0, fps_ = 0;
     float elapsed_ = 0;
 };

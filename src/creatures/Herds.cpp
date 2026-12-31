@@ -64,7 +64,7 @@ float Herds::scale(const HerdAnimal& g) const {
 
 void Herds::addTo(CreatureGrid& grid) const {
     for (const HerdAnimal& g : animals_)
-        if (g.isAlive()) grid.add({nature_.kind, g.position, (g.position - g.previous.position) * (1 / step_), g.id});
+        if (g.isAlive()) grid.add({nature_.kind, g.position, (g.position - g.previous.position) * (1 / step_), g.id, canBeHunted(g)});
 }
 
 void Herds::update(float dt, const Frame&) {
@@ -208,6 +208,8 @@ void Herds::liveAsAdult(HerdAnimal& g, float seconds) {
             break;
         }
 
+        case State::Caught: g.walkPhase += 12 * seconds; g.walking = true; break;  // Fights decides
+
         default: break;
     }
 }
@@ -285,7 +287,7 @@ std::optional<Vec2> Herds::otherHome(const HerdAnimal& g) const {
 // ---- Partners and children
 
 bool Herds::isBusy(const HerdAnimal& g) const {
-    return g.state == State::Mating || g.state == State::Fighting || g.state == State::GoingToRival || g.state == State::GoingToPartner;
+    return g.state == State::Caught || g.state == State::Mating || g.state == State::Fighting || g.state == State::GoingToRival || g.state == State::GoingToPartner;
 }
 
 bool Herds::hasYoung(const HerdAnimal& g) const {
@@ -423,6 +425,28 @@ void Herds::endFight(HerdAnimal& a, HerdAnimal& b) {
     else cross(loser, true);
 }
 
+// ---- Hunted by the humans
+
+// Not the young ones, nor the one that already runs away: nobody could catch up with it.
+bool Herds::canBeHunted(const HerdAnimal& g) const {
+    return g.isAlive() && g.isAdult() && !g.flees && g.state != State::Caught && g.state != State::Fighting;
+}
+bool Herds::canFight(int id) const {
+    const HerdAnimal* g = find(id);
+    return g && canBeHunted(*g);
+}
+bool Herds::isAlive(int id) const {
+    const HerdAnimal* g = find(id);
+    return g && g->isAlive();
+}
+void Herds::startFighting(int id, int) { enter(*find(id), State::Caught); }
+void Herds::stopFighting(int id) {
+    if (HerdAnimal* g = find(id); g && g->isAlive()) cross(*g, true);
+}
+void Herds::kill(int id, const std::string& cause) {
+    if (HerdAnimal* g = find(id); g && g->isAlive()) die(*g, cause);
+}
+
 // ---- For the player
 
 int Herds::pick(Vec3 origin, Vec3 direction, float& distance) const {
@@ -453,10 +477,11 @@ std::optional<Description> Herds::describe(int id) const {
     switch (g->state) {
         case State::Searching: d.state = male ? "Looking for a female" : "Looking for a male"; break;
         case State::Mating: d.state = "With a partner"; break;
-        case State::Crossing: d.state = g->flees ? "Running away after a lost fight" : "Going to another " + nature_.home; break;
+        case State::Crossing: d.state = g->flees ? "Running away" : "Going to another " + nature_.home; break;
         case State::GoingToPartner: d.state = "Going to a female"; break;
         case State::GoingToRival: d.state = "Charging another male"; break;
         case State::Fighting: d.state = "Fighting another male"; break;
+        case State::Caught: d.state = "Caught by humans"; break;
         case State::Resting: d.state = "Looking after her children"; break;
         case State::GrowingUp: {
             const HerdAnimal* mother = find(g->mother);

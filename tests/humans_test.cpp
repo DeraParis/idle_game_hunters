@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <tuple>
 
 #include "backend/Simulation.hpp"
 
@@ -10,37 +11,51 @@ using State = HumanState;
 static std::map<std::string, int> events, violations;
 static void check(bool ok, const char* rule) { if (!ok) ++violations[rule]; }
 
-// Many fights between a gorilla and a human alone.
+// Many fights between a human alone and each kind of prey.
 static void testChances(Parameters p) {
-    p.humans.initial_males = p.gorillas.initial_females = 0;
-    p.humans.initial_females = p.gorillas.initial_males = 1;
+    constexpr int kFights = 3000;
+    p.humans.initial_males = p.humans.initial_females = 0;
+    p.gorillas.initial_females = p.goats.initial_females = p.rabbits.initial_females = 0;
+    p.humans.initial_males = p.gorillas.initial_males = p.goats.initial_males = p.rabbits.initial_males = kFights;
     const World world(p);
-    constexpr int kFights = 1500;
-    int wins = 0;
-    for (int i = 0; i < kFights; ++i) {
-        p.terrain.seed = i;  // for the random numbers; the world stays the same
-        Gorillas gorillas(p, world);
+    for (const auto& [kind, name, expected] : {std::tuple{Kind::Gorilla, "gorilla", p.humans.alone_chance},
+                                               {Kind::Goat, "goat", p.humans.goat_alone_chance},
+                                               {Kind::Rabbit, "rabbit", p.humans.rabbit_alone_chance}}) {
         Humans humans(p, world);
-        Fights fights(p, gorillas, humans);
-        fights.update(0.05f, {{1, 1}, {1, 1}});  // the second one is ignored: they already fight
-        check(gorillas.gorillas()[0].state == GorillaState::Fighting && humans.humans()[0].state == State::Fighting, "a fight starts");
+        Gorillas gorillas(p, world);
+        Goats goats(p, world);
+        Rabbits rabbits(p, world);
+        Fights fights(p, humans, gorillas, goats, rabbits);
+        const Prey& prey = kind == Kind::Gorilla ? static_cast<const Prey&>(gorillas) : kind == Kind::Goat ? static_cast<const Prey&>(goats) : rabbits;
+        std::vector<Actions::Attack> attacks;
+        for (int id = 1; id <= kFights; ++id) attacks.push_back({kind, id, id}), attacks.push_back({kind, id, id});  // the second one is ignored
+        fights.update(0.05f, attacks);
+        for (int id = 1; id <= kFights; ++id) check(!prey.canFight(id) && humans.humans()[size_t(id - 1)].state == State::Fighting, "a fight starts");
         for (int step = 0; step < 100; ++step) fights.update(0.05f, {});
-        const bool won = fights.gorillasKilled() == 1;
-        check(gorillas.isAlive(1) != won && humans.isAlive(1) == won, "one side dies");
-        wins += won;
+        int wins = 0;
+        for (int id = 1; id <= kFights; ++id) {
+            const bool won = !prey.isAlive(id);
+            wins += won;
+            check(humans.isAlive(id) == (won || kind != Kind::Gorilla), "only a gorilla kills the humans that lose");
+            check(!humans.isAlive(id) || humans.humans()[size_t(id - 1)].state != State::Fighting, "a fight ends");
+        }
+        check(wins == fights.killed(kind), "number of victories");
+        std::printf("alone against a %s: %.1f %% of victories, %.0f %% expected\n", name, 100.0 * wins / kFights, double(100 * expected));
+        check(std::abs(float(wins) / kFights - expected) < 0.04f, "chance of a human alone");
     }
-    std::printf("alone against a gorilla: %.1f %% of victories, %.0f %% expected\n", 100.0 * wins / kFights, 100 * p.humans.alone_chance);
-    check(std::abs(float(wins) / kFights - p.humans.alone_chance) < 0.04f, "chance of a human alone");
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) return std::puts("usage: humans_test parameters.json [seed] [minutes]"), 2;
+    if (argc < 2) return std::puts("usage: humans_test parameters.json [seed] [minutes] [gorillas|all|none]: what they hunt"), 2;
     Parameters p = loadParameters(argv[1]);
     if (argc > 2) p.terrain.seed = std::atoi(argv[2]);
     const int minutes = argc > 3 ? std::atoi(argv[3]) : 40;
     if (argc <= 2) testChances(p);
+    const std::string hunted = argc > 4 ? argv[4] : "gorillas";
     p.birds.flock_count = 0;
-    p.goats.initial_males = p.goats.initial_females = p.rabbits.initial_males = p.rabbits.initial_females = 0;  // they ignore the others
+    p.humans.hunt_gorillas = hunted != "none";
+    p.humans.hunt_goats = p.humans.hunt_rabbits = hunted == "all";
+    if (hunted == "gorillas") p.goats.initial_males = p.goats.initial_females = p.rabbits.initial_males = p.rabbits.initial_females = 0;
     const HumanParameters& rules = p.humans;
 
     Simulation simulation(p);
@@ -69,8 +84,8 @@ int main(int argc, char** argv) {
         total += spent;
         for (const Tree& t : world.forest.trees()) stillStanding += t.standing;
         time += dt;
-        const bool victory = simulation.fights().gorillasKilled() > killed;
-        killed = simulation.fights().gorillasKilled();
+        const bool victory = simulation.fights().killed(Kind::Gorilla) > killed;
+        killed = simulation.fights().killed(Kind::Gorilla);
         if (victory) ++events["gorillas killed"];
 
         std::map<int, const Human*> present;
@@ -121,17 +136,27 @@ int main(int argc, char** argv) {
             if (!visible) ignoredSince.erase(id);
             else if (!ignoredSince.count(id)) ignoredSince[id] = time, ++events["women seen by a man"];
             else check(time - ignoredSince[id] < 0.5, "a man goes to the woman that he sees");
-            if (h->state == State::AvoidingGorilla && b.state != h->state) {
-                ++events["gorillas avoided"];
+            const auto isHunted = [&](Kind kind) { return kind == Kind::Gorilla ? rules.hunt_gorillas : kind == Kind::Goat ? rules.hunt_goats : rules.hunt_rabbits; };
+            const std::string prey = h->preyKind == Kind::Gorilla ? "gorilla" : h->preyKind == Kind::Goat ? "goat" : "rabbit";
+            if ((h->state == State::AvoidingGorilla || h->state == State::GoingToPrey) && b.state != h->state) {
                 const bool hasChildren = std::any_of(present.begin(), present.end(), [&](const auto& o) {
                     const Human& c = *o.second;
                     return known.count(c.id) && c.mother == id && !c.isAdult() && c.canFight() && length(c.position - h->position) < rules.help_distance - 1.5f;
                 });
-                check(!h->partner && (!hasChildren || h->lifeLeft < rules.starving), "a group attacks, it does not run away");
+                if (h->state == State::AvoidingGorilla) {
+                    ++events["gorillas avoided"];
+                    check(!h->partner && (!hasChildren || (rules.hunt_gorillas && h->lifeLeft < rules.starving)), "a group does not run away");
+                } else {
+                    ++events[(h->partner ? "hunts of a couple: " : "hunts of a mother and children: ") + prey];
+                    const bool isMother = std::any_of(present.begin(), present.end(), [&](const auto& o) { return o.second->mother == id && !o.second->isAdult(); });
+                    check(h->partner || isMother, "only groups hunt");
+                    check(isHunted(h->preyKind), "they only hunt what the parameters allow");
+                }
             }
             check(h->partner || (h->state != State::GoingToTree && h->state != State::CuttingTree && h->state != State::CarryingWood), "only couples build");
             check(!victory || b.state != State::Fighting || h->state == State::Fighting || !h->isAlive() || h->isAdult(), "the children that win are adults");
-            if (h->state == State::GoingToGorilla && b.state != h->state) ++events[h->partner ? "attacks by a couple" : "attacks by a mother and children"];
+            if (h->state == State::Fighting && b.state != h->state && h->isAdult() && h->sex == Sex::Male) ++events["fights of a man: " + prey];
+            check(h->isAlive() || !b.isAlive() || h->causeOfDeath != "Killed by a gorilla" || h->preyKind == Kind::Gorilla, "a goat or a rabbit kills nobody");
             if (h->state == State::CarryingWood && b.state == State::CuttingTree) ++woodCut;
             if (b.isAlive() && b.isAdult() && h->sex == Sex::Female) motherDeaths[id] = h->causeOfDeath == "Died after raising a son and a daughter";
             if (h->isAdult() && !b.isAdult()) {
@@ -208,7 +233,7 @@ int main(int argc, char** argv) {
         }
         hunters.clear();
         for (const auto& [id, h] : present)
-            if (h->state == State::GoingToGorilla) hunters[id] = h->prey;
+            if (h->state == State::GoingToPrey && h->preyKind == Kind::Gorilla) hunters[id] = h->prey;
         for (const House& house : world.houses) {
             const bool isUsed = std::any_of(present.begin(), present.end(), [&](const auto& o) { return o.second->isInHouse() && o.second->house == house.id; });
             check(!isUsed || house.isBuilt(), "rest in a house that is built");
@@ -236,6 +261,11 @@ int main(int argc, char** argv) {
 
     std::printf("seed %d, %d minutes: %zu humans alive (at most %d), %zu gorillas, update %.2f ms on average, %.1f ms at most\n",
                 p.terrain.seed, minutes, tribe.count(), mostHumans, simulation.gorillas().count(), total / (time / dt), slowest);
+    const int goatsKilled = simulation.fights().killed(Kind::Goat), rabbitsKilled = simulation.fights().killed(Kind::Rabbit);
+    std::printf("hunted: %s; killed: %d gorillas, %d goats, %d rabbits; left: %zu goats, %zu rabbits\n", hunted.c_str(), killed, goatsKilled,
+                rabbitsKilled, simulation.goats().count(), simulation.rabbits().count());
+    check((killed == 0 || rules.hunt_gorillas) && (goatsKilled == 0 || rules.hunt_goats) && (rabbitsKilled == 0 || rules.hunt_rabbits), "only what is hunted is killed");
+    if (hunted == "all" && minutes >= 15) check(goatsKilled + rabbitsKilled > 0, "the hunts succeed");
     for (const auto& [name, count] : events) std::printf("  %4d %s\n", count, name.c_str());
     for (const auto& [name, count] : violations) std::printf("  VIOLATION %s: %d\n", name.c_str(), count);
     std::puts(violations.empty() ? "all checks passed" : "FAILED");

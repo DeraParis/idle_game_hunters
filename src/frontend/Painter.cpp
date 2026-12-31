@@ -74,16 +74,17 @@ void Painter::end() const {
 }
 
 void Painter::prepare(Label& label, float size, bool bold) const {
-    if (label.drawn == label.text && label.drawnSize == size && label.drawnBold == bold) return;
+    if (label.drawn == label.text && label.drawnSize == size && label.drawnBold == bold && label.drawnWrap == label.wrap) return;
     label.drawnBold = bold;
     TTF_Font* font = bold ? bold_ : regular_;
     label.drawn = label.text;
     label.drawnSize = size;
+    label.drawnWrap = label.wrap;
     label.width = label.height = 0;
     if (label.text.empty()) return;
 
     if (!TTF_SetFontSize(font, size)) failSdl("cannot resize the font");
-    const Surface drawn(TTF_RenderText_Blended_Wrapped(font, label.text.c_str(), 0, {255, 255, 255, 255}, 0),
+    const Surface drawn(TTF_RenderText_Blended_Wrapped(font, label.text.c_str(), 0, {255, 255, 255, 255}, int(label.wrap)),
                         SDL_DestroySurface);
     const Surface image(drawn ? SDL_ConvertSurface(drawn.get(), SDL_PIXELFORMAT_RGBA32) : nullptr, SDL_DestroySurface);
     if (!image) failSdl("cannot draw text");
@@ -92,6 +93,12 @@ void Painter::prepare(Label& label, float size, bool bold) const {
     if (label.texture == 0) gl::GenTextures(1, &label.texture);
     uploadImage(label.texture, image->w, image->h, image->pitch / 4, image->pixels);
 }
+
+void Painter::clip(float x, float y, float width, float areaHeight, int height) const {
+    gl::Enable(GL_SCISSOR_TEST);
+    gl::Scissor(int(x), height - int(y + areaHeight), std::max(0, int(width)), std::max(0, int(areaHeight)));
+}
+void Painter::unclip() const { gl::Disable(GL_SCISSOR_TEST); }
 
 void Painter::drawImage(GLuint texture, float x, float y, float width, float height, Vec3 color, float opacity) const {
     gl::BindTexture(GL_TEXTURE_2D, texture);

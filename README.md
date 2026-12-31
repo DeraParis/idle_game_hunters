@@ -11,21 +11,31 @@ This is a game to watch. You give no orders: every creature decides alone, with 
 seen on its way. Fly over the island, choose a creature, follow its life, and see which species
 grows and which one is about to disappear. Life goes on while the window is minimised.
 
-The numbers below are the default settings; all of them can be changed in `parameters.json`.
+The numbers below are the default settings; all of them can be changed in `IA/parameters.json`.
 
 ### Follow a life
 
-![A selected rabbit with its field of view, its panel, and the population graph](assets/documentation/interface.jpg)
+![A selected goat with its field of view, its panel, and the population graph](assets/documentation/interface.jpg)
 
 Click a creature, or use the "Next" buttons, and the camera stays with it. Then you can see:
 
 - **What it sees**, drawn on the ground: yellow where it sees, red where trees or hills hide the view.
-- **What it is doing**, in the panel on the right: its state, its hunger or the life it has left, and
+- **What it is doing**, in the panel on the left, under the counters: its state, its hunger or the life it has left, and
   the full name of a human.
 - **How its species is doing**, in the graph at the bottom. It follows the last 30 minutes; point at
   a curve to read its name, quantity and time.
 
 You can also click a tree to count its fruits, or a house to read its state.
+
+### The chat
+
+The panel on the right is for talking with an AI that reads the story of the island and can change
+the rules during the game. Press Enter or click at its bottom to write, Escape to go back to the
+game, and click its title to hide it.
+
+`tools/install_ai.sh` installs the AI, about 1.3 GB, all in the folder `IA`. It is a small model that
+runs on your computer, without internet, and is locked in that folder. It answers slowly and can be wrong,
+so it only proposes: nothing changes before you answer "yes".
 
 ### The fruits
 
@@ -55,16 +65,19 @@ Humans live fast: they start with 30 seconds of life, and each fruit gives 35 mo
 a woman, then they stay together to hunt and to build. Children take the family name of their mother
 and are adults after 5 minutes.
 
-A human alone keeps away from gorillas. A couple, or a mother with her children, attacks those that
-it sees, and the size of the group decides:
+A human alone keeps away from gorillas. A group, which is a couple or a mother with her children, can
+hunt the gorillas, goats and rabbits that it sees. This is off at the start: turn it on with
+`hunt_gorillas`, `hunt_goats` and `hunt_rabbits` in the `humans` section of `IA/parameters.json`. The
+size of the group decides:
 
-| Humans in the fight | Chance to kill the gorilla |
-| :---: | :---: |
-| 1 | 10 % |
-| 2 | 45 % |
-| 3 | 80 % |
+| Humans in the fight | Gorilla | Goat | Rabbit |
+| :---: | :---: | :---: | :---: |
+| 1 | 10 % | 50 % | 80 % |
+| 2 | 45 % | 85 % | 100 % |
+| 3 | 80 % | 100 % | 100 % |
 
-If they lose, they die.
+Those who lose against a gorilla die. A goat or a rabbit that is not killed runs away, and nobody is
+hurt.
 
 ### Houses
 
@@ -133,6 +146,8 @@ Needs CMake, a C++20 compiler, SDL3, SDL3_ttf and the OpenGL headers.
 | Mouse wheel | move towards or away from the pointer |
 | Left click | show the fruits of a tree, the state of a house, or the life of a creature and follow it; click elsewhere to close |
 | Buttons of the graph | show or hide a species; it shows the last 30 minutes. Point at a curve to read its name, number and time |
+| Enter | write in the chat, then send; Escape goes back to the game |
+| Click on "AI chat" | hide or show the chat |
 | Escape | quit |
 
 Selecting a creature locks the view on it: the other keys move the camera, which keeps looking
@@ -144,7 +159,8 @@ ruins, and the gorillas killed by the humans.
 
 ## Tuning
 
-Every setting is in `parameters.json`, read at startup: edit it and restart, no rebuild needed.
+Every setting is in `IA/parameters.json`, no rebuild needed. Most of the settings of the
+creatures change while the game runs; the others at the next start. See [IA/README.md](IA/README.md).
 Distances are in meters, colors are RGB from 0 to 1. Change `terrain.seed` for another island.
 A missing key or an impossible value stops the game with a message naming the problem.
 
@@ -255,7 +271,7 @@ flowchart TD
     adult -- woman --> waits["Leaves her family, waits near the fruit trees"]
     searches --> couple["Couple: he leads, she follows"]
     waits --> couple
-    couple --> hunt["Hunt the gorillas that they see"]
+    couple --> hunt["Hunt what they see, if the parameters allow it"]
     couple --> house["Cut trees and build a house, or repair a ruin"]
     house --> children["Children are born in the house, the man dies"]
     children --> birth
@@ -266,7 +282,8 @@ flowchart TD
 
 Several times per second, a human that is free takes the first of these decisions that applies:
 
-1. In a group (a couple, or a mother with children), not starving: attack a gorilla that it sees.
+1. In a group (a couple, or a mother with children), not starving, if `hunt_gorillas` is on: attack a
+   gorilla that it sees. Goats and rabbits are hunted only when the group has nothing else to do.
 2. Alone, avoid a gorilla that is near.
 3. Very little life left: go to a fruit tree.
 4. A man alone: go to a free woman that he sees, even on his way to a fruit or a house.
@@ -336,11 +353,13 @@ levels of detail, the lighter one beyond `detail.creature_distance`. The shader 
 
 ```mermaid
 flowchart LR
-    contact["A gorilla and a human reach each other"] --> join["Partner, or mother and children, fight too"]
+    contact["A human and a gorilla, goat or rabbit reach each other"] --> join["Partner, or mother and children, fight too"]
     join --> wait["fight_time seconds"]
-    wait --> chance{"Chance: alone_chance + fighter_chance for each other human"}
-    chance -- won --> dead["The gorilla dies, children become adults at once and leave to find a partner"]
-    chance -- lost --> killed["The humans die"]
+    wait --> chance{"Chance: alone_chance of the prey + fighter_chance for each other human"}
+    chance -- won --> dead["The prey dies"]
+    dead -- gorilla --> adults["Children become adults at once and leave to find a partner"]
+    chance -- "lost against a gorilla" --> killed["The humans die"]
+    chance -- "lost against a goat or a rabbit" --> escapes["The prey runs away"]
 ```
 
 ### Drawing
@@ -365,7 +384,7 @@ at any frame rate.
 
 - `core/`: used everywhere
   - `Math`: vectors, matrices, noise, random numbers
-  - `Parameters`: reads `parameters.json`
+  - `Parameters`: reads `IA/parameters.json`
 - `backend/`: the world and its rules, without any display
   - `Terrain`: heightfield, mountains, river carving, ground collider
   - `Forest`: trees, life of the fruits, tree colliders. `Forest::cut(id)` fells a tree.
@@ -391,15 +410,26 @@ at any frame rate.
     rules are at the top of `Herds.hpp`
   - `Goats`, `Rabbits`: what is different between them: where they live, their size
   - `Names`: invents the names of the humans from syllables
-  - `Fights`: fights between gorillas and humans
+  - `Fights`: fights of the humans against gorillas, goats and rabbits
+- `assistant/`: files exchanged with the AI, described in [IA/README.md](IA/README.md)
+  - `Chat`: the conversation
+  - `GameLog`: populations, births and deaths during the game
+  - `LiveParameters`: settings changed while the game runs
+- `companion/`: the AI, a program of its own, locked in the folder `IA`
+  - `Story`: the log of the game in a few lines, and the answers to questions about numbers
+  - `Changes`: the settings that it can change, how, and their effect on each species
+  - `Words`: what the player clearly asks for, without the model
+  - `Brain`: the language model
 - `frontend/`: what the player sees and does
+  - `AiProcess`: starts the AI, locked
   - `Window`, `Input`: window, keyboard and mouse
   - `Camera`: movement, zoom and view
   - `Sculpture`, `Bodies`: the shape of the creatures that walk
   - `Buildings`: the shape of the houses, unfinished, built or in ruins, in two levels of detail
   - `Renderer`, `Shaders`, `Gl`: OpenGL drawing, with less detail in the distance (`detail` in
     the parameters)
-  - `Hud`: text and side panel
+  - `Hud`: buttons, text and panel of what is selected
+  - `ChatPanel`: conversation with the AI, on the right
   - `Graph`: population graph at the bottom (`graph` in the parameters: one color per curve)
   - `Painter`: flat text and rectangles for both
 

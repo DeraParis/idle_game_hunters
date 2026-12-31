@@ -78,15 +78,26 @@ public:
     void showHouses(const std::vector<House>& houses) { houses_ = houses; }
     void apply(World& world);
 
-    // A gorilla and a human that have reached each other. See Fights.
-    struct Attack { int gorilla, human; };
-    void attack(int gorilla, int human) { attacks_.push_back({gorilla, human}); }
+    // A human and a gorilla, a goat or a rabbit that have reached each other. See Fights.
+    struct Attack { Kind kind; int prey, human; };  // kind: of the prey
+    void attack(Kind kind, int prey, int human) { attacks_.push_back({kind, prey, human}); }
     std::vector<Attack> takeAttacks() { return std::exchange(attacks_, {}); }
 
 private:
     std::vector<int> cutTrees_, takenFruits_;
     std::optional<std::vector<House>> houses_;
     std::vector<Attack> attacks_;
+};
+
+// A species that the humans can hunt. For Fights.
+class Prey {
+public:
+    virtual ~Prey() = default;
+    virtual bool canFight(int id) const = 0;
+    virtual bool isAlive(int id) const = 0;
+    virtual void startFighting(int id, int human) = 0;
+    virtual void stopFighting(int id) = 0;  // it is free again
+    virtual void kill(int id, const std::string& cause) = 0;
 };
 
 // What a species receives to update itself.

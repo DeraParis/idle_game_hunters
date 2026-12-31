@@ -1,1 +1,8 @@
 build/
+# Written while the game runs, see IA/README.md
+IA/*.jsonl
+IA/logs/
+IA/status.txt
+IA/*.new
+IA/cache/
+IA/engine/

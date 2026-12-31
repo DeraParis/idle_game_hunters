@@ -23,6 +23,14 @@ struct Requests {
     float zoomX = 0, zoomY = 0;  // where the pointer was, in window units
     bool click = false;
     float clickX = 0, clickY = 0;
+
+    // For the chat. typed and erased only while the player writes.
+    std::string typed;
+    int erased = 0;  // characters, before 'typed'
+    bool enter = false, escape = false;
 };
 
-Requests readEvents(const Controls& controls);
+void eraseLast(std::string& text);  // character
+
+// typing: the keys write a text instead of commanding the game.
+Requests readEvents(const Controls& controls, bool typing = false);

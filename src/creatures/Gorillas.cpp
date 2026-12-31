@@ -351,7 +351,7 @@ void Gorillas::attack(Gorilla& g, float seconds) {
         return;
     }
     if (!human || !human->canBeAttacked || length(human->position - g.position) > p_.give_up_distance) giveUpAttack(g);
-    else if (walk(g, scale(g), flat(human->position), 2.2f, common_.hurry_speed, seconds)) frame_->actions.attack(g.id, g.prey);
+    else if (walk(g, scale(g), flat(human->position), 2.2f, common_.hurry_speed, seconds)) frame_->actions.attack(Kind::Gorilla, g.id, g.prey);
     else if (givesUp(g, creatureKey(Kind::Human, g.prey))) giveUpAttack(g);
 }
 

@@ -160,7 +160,12 @@
     "max_children": 3,
     "few_humans": 10,
     "growth_time": 300.0,
+    "hunt_gorillas": false,
+    "hunt_goats": false,
+    "hunt_rabbits": true,
     "alone_chance": 0.1,
+    "goat_alone_chance": 0.5,
+    "rabbit_alone_chance": 0.8,
     "fighter_chance": 0.35,
     "trees_per_house": 5,
     "trees_per_repair": 2,
@@ -301,6 +306,14 @@
     "panel_opacity": 0.82,
     "button_opacity": 0.6,
     "text_color": [1.0, 1.0, 1.0]
+  },
+  "assistant": {
+    "run_ai": true,
+    "ai_threads": 2,
+    "log_seconds": 10.0,
+    "chat_width": 360.0,
+    "player_color": [0.45, 0.78, 1.0],
+    "ai_color": [1.0, 0.78, 0.35]
   },
   "graph": {
     "height": 190.0,
