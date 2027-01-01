@@ -76,6 +76,9 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
   count, fruits eaten as a child do not, she finishes her meal first, her young children grow up alone.
 - **Last male or female** (asked by the user): `GameLog` writes a line `last` and the game tells it in the
   chat when the last adult of a sex dies (first time, or no young one left: goat fathers would repeat it); `answerNumbers()` answers "when did the last man die?".
+- **Log** (asked by the user): only the last `assistant.log_hours` (3) hours of game time, cleaned once per minute by
+  `GameLog::removeBefore()`; `isCut()` in `Story` then avoids "since the start". Only the
+  `assistant.old_logs` (5) most recent earlier games stay in `IA/logs`, deleted at the start of a game.
 - **Names of humans** (asked by the user): `Names` joins syllables, with its own random numbers. The
   children have the family name of their mother. The panel is 330 wide so that the longest one fits.
 - **Panel** (asked by the user): under the text at the top left, as high as its content; next to the text

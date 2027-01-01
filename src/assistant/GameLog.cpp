@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -26,9 +27,20 @@ static void putAside(const fs::path& log, const fs::path& folder) {
     fs::rename(log, target);
 }
 
-GameLog::GameLog(const fs::path& folder, int seed, double seconds) : seconds_(seconds) {
+// Only touches the logs: another file in this folder stays.
+static void removeOldest(const fs::path& folder, size_t kept) {
+    std::error_code error;
+    std::vector<std::pair<fs::file_time_type, fs::path>> logs;
+    for (const auto& entry : fs::directory_iterator(folder, error))
+        if (entry.is_regular_file(error) && !entry.is_symlink(error) && entry.path().extension() == ".jsonl") logs.push_back({entry.last_write_time(error), entry.path()});
+    std::sort(logs.rbegin(), logs.rend());  // the most recent first
+    for (size_t i = kept; i < logs.size(); ++i) fs::remove(logs[i].second, error);
+}
+
+GameLog::GameLog(const fs::path& folder, int seed, double seconds, double hours, int oldLogs) : path_(folder / "log.jsonl"), seconds_(seconds), kept_(hours * 3600) {
     putAside(folder / "log.jsonl", folder / "logs");
-    file_.open(folder / "log.jsonl");
+    removeOldest(folder / "logs", size_t(oldLogs));
+    file_.open(path_);
     char date[32];
     const std::time_t now = std::time(nullptr);
     std::strftime(date, sizeof date, "%Y-%m-%dT%H:%M:%S", std::localtime(&now));
@@ -85,10 +97,42 @@ std::vector<std::string> GameLog::update(const Simulation& simulation) {
     follow("Goats", simulation.goats().animals(), time, news);
     follow("Rabbits", simulation.rabbits().animals(), time, news);
     started_ = true;
+    if (time >= nextCleaning_) {
+        nextCleaning_ = time + 60;
+        removeBefore(time - kept_);
+    }
     if (time < nextState_) return news;
     nextState_ += seconds_;
     writeState(simulation);
     return news;
+}
+
+// Keeps the first line, which tells the date and the seed. The lines are in the order of time.
+void GameLog::removeBefore(double time) {
+    if (time <= 0) return;
+    std::ifstream old(path_);
+    std::string first, line;
+    std::getline(old, first);
+    bool found = false, removed = false;
+    while (!found && std::getline(old, line)) {
+        const Json j = Json::parse(line, nullptr, false);
+        found = j.is_object() && j.contains("time") && j["time"].is_number() && j["time"].get<double>() >= time;
+        removed = removed || !found;
+    }
+    if (!found || !removed) return;
+
+    // Under another name first: the AI may be reading. If the disk is full, the log stays as it is.
+    const fs::path next = path_.string() + ".new";
+    std::ofstream kept(next);
+    kept << first << "\n" << line << "\n";
+    if (old.peek() != std::ifstream::traits_type::eof()) kept << old.rdbuf();
+    kept.close();
+    std::error_code error;
+    if (kept) fs::rename(next, path_, error);
+    if (!kept || error) return void(fs::remove(next, error));
+    file_.close();
+    file_.clear();
+    file_.open(path_, std::ios::app);
 }
 
 void GameLog::writeState(const Simulation& simulation) {

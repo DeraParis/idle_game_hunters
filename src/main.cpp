@@ -129,7 +129,7 @@ void run(int argc, char** argv) {
     Chat chat(folder);
     ChatPanel chatPanel(parameters.assistant, parameters.hud);
     std::optional<GameLog> log;
-    if (screenshotPath.empty()) log.emplace(folder, parameters.terrain.seed, parameters.assistant.log_seconds);
+    if (screenshotPath.empty()) log.emplace(folder, parameters.terrain.seed, parameters.assistant.log_seconds, parameters.assistant.log_hours, parameters.assistant.old_logs);
 
     std::optional<AiProcess> ai;
     if (log && parameters.assistant.run_ai) ai.emplace(folder);

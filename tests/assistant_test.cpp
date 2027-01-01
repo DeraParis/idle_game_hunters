@@ -106,6 +106,45 @@ static void testLive(const fs::path& folder, const std::string& original) {
 }
 
 // Each setting that can change during the game, at 0 and ten times larger: the game must go on.
+// Only the last minutes are kept, and the log goes on after each cleaning.
+static void testCleaning(const fs::path& folder, const Parameters& p) {
+    Simulation simulation(p);
+    GameLog log(folder, 5, 10, 120 / 3600.0, 5);
+    log.note(simulation, "player", "old message");
+    for (int i = 0; i < 20 * 300; ++i) simulation.update(0.05f, {0, 1000, 0}, {}), log.update(simulation);
+    log.note(simulation, "player", "new message");
+    const auto lines = readLines(folder / "log.jsonl");
+    check(lines.size() > 12 && lines[0]["type"] == "start" && lines[0]["seed"] == 5, "the first line is kept");
+    const double oldest = lines[1]["time"], newest = lines.back()["time"];
+    check(newest >= 298 && newest - oldest >= 110 && newest - oldest <= 190, "only the last minutes are kept");
+    check(lines.back()["text"] == "new message" && !fs::exists(folder / "log.jsonl.new"), "the log goes on after the cleaning");
+    double before = oldest;
+    int states = 0;
+    for (size_t i = 1; i < lines.size(); ++i) {
+        if (lines[i]["type"] != "state") continue;
+        check(states++ == 0 || lines[i]["time"].get<double>() - before <= 11, "no line is lost");
+        before = lines[i]["time"];
+    }
+    const std::string answer = answerNumbers(folder / "log.jsonl", "How are the goats?");
+    check(answer.find("since the start") == std::string::npos && answer.find("Since the start") == std::string::npos && answer.find("in the last") != std::string::npos, "a log that was cleaned does not tell the whole game: " + answer);
+}
+
+// The most recent logs of earlier games are kept, and nothing else is removed.
+static void testOldLogs(const fs::path& parent) {
+    const fs::path folder = parent / "old", logs = folder / "logs";
+    fs::create_directories(logs);
+    write(logs / "notes.txt", "mine");
+    for (int i = 0; i < 7; ++i) {
+        const fs::path log = logs / ("game" + std::to_string(i) + ".jsonl");
+        write(log, "{}\n");
+        fs::last_write_time(log, fs::file_time_type::clock::now() - std::chrono::hours(i + 1));  // 0 is the most recent
+    }
+    write(folder / "log.jsonl", "{\"type\":\"start\",\"date\":\"2027-01-01T10:00:00\",\"seed\":1}\n");
+    { GameLog log(folder, 1, 10, 3, 5); }
+    check(fs::exists(logs / "2027-01-01T10-00-00.jsonl") && fs::exists(logs / "game3.jsonl") && !fs::exists(logs / "game4.jsonl") && !fs::exists(logs / "game6.jsonl"), "the 5 most recent logs are kept");
+    check(fs::exists(logs / "notes.txt") && std::distance(fs::directory_iterator(logs), {}) == 6, "other files are not removed");
+}
+
 static void testExtremes(const json& original) {
     Parameters start = parseParameters(original.dump());
     start.humans.hunt_gorillas = start.humans.hunt_goats = start.humans.hunt_rabbits = true;
@@ -141,10 +180,10 @@ static void testExtremes(const json& original) {
 
 static void testLog(const fs::path& folder, const Parameters& p) {
     {
-        GameLog first(folder, 1, 10);
+        GameLog first(folder, 1, 10, 3, 5);
     }
     Simulation simulation(p);
-    GameLog log(folder, p.terrain.seed, p.assistant.log_seconds);
+    GameLog log(folder, p.terrain.seed, p.assistant.log_seconds, 1, 5);
     check(std::distance(fs::directory_iterator(folder / "logs"), {}) == 1, "the previous log is kept");
     Parameters fast = p;
     fast.goats.growth_time = fast.rabbits.growth_time = 60;
@@ -335,6 +374,8 @@ int main(int argc, char** argv) {
     testWords(original);
     testNumbers(folder);
     testLog(folder, parseParameters(original));
+    testCleaning(folder, parseParameters(original));
+    testOldLogs(folder);
     testExtremes(json::parse(original));
     fs::remove_all(folder);
     for (const auto& [name, count] : violations) std::printf("  VIOLATION %s: %d\n", name.c_str(), count);

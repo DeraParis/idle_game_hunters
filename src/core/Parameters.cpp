@@ -71,7 +71,7 @@ READ(SightParameters, seen_color, hidden_color, opacity)
 READ(DetailParameters, terrain_distance, tree_distance, creature_distance, house_distance)
 READ(HudParameters, show_fps, show_timings, font, fps_update_seconds, text_size, title_size, margin,
      panel_width, panel_opacity, button_opacity, panel_color, text_color)
-READ(AssistantParameters, run_ai, ai_threads, log_seconds, chat_width, player_color, ai_color)
+READ(AssistantParameters, run_ai, ai_threads, log_seconds, log_hours, old_logs, chat_width, player_color, ai_color)
 READ(GraphParameters, height, text_size, sample_seconds, window_minutes, point_distance, shown_at_start, colors)
 READ(ColorParameters, sky_top, sky_horizon, sand, grass, dry_grass, rock, snow, snow_height,
      sand_height, sea_shallow, sea_deep, river, trunk, plain_tree_foliage, fruit_tree_foliage,
@@ -109,6 +109,8 @@ static void validate(const Parameters& p) {
             "hud: text_size, title_size and fps_update_seconds must be > 0");
     require(p.hud.font.find("..") == std::string::npos && !p.hud.font.starts_with('/'), "hud.font must be inside the folder of the game");
     require(p.assistant.ai_threads >= 1 && p.assistant.ai_threads <= 64, "assistant.ai_threads must be between 1 and 64");
+    require(p.assistant.log_hours > 0, "assistant.log_hours must be > 0");
+    require(p.assistant.old_logs >= 0, "assistant.old_logs must be >= 0");
     require(p.assistant.log_seconds >= 1 && p.assistant.chat_width >= 200 && p.assistant.chat_width <= 1000,
             "assistant: need log_seconds >= 1 and 200 <= chat_width <= 1000");
     require(p.graph.height > 0 && p.graph.text_size > 0 && p.graph.sample_seconds > 0 && p.graph.window_minutes >= 1 && p.graph.point_distance >= 0,

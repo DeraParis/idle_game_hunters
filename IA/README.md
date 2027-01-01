@@ -7,8 +7,8 @@ libraries, nothing else on the computer, and it has no network. If it cannot be 
 | File | Written by | Content |
 | --- | --- | --- |
 | `parameters.json` | player, AI | all the settings of the game |
-| `log.jsonl` | game | what happens in the current game |
-| `logs/` | game | the logs of the games before |
+| `log.jsonl` | game | what happens in the current game: the last `assistant.log_hours` (3) hours |
+| `logs/` | game | the logs of the `assistant.old_logs` (5) games before; older ones are deleted at each start |
 | `chat.jsonl` | game, AI | the conversation |
 | `status.txt` | AI | one line: what it does now |
 | `engine/` | `tools/install_ai.sh` | the model and its program, that the AI can only read |
@@ -50,6 +50,9 @@ flowchart TD
 A `.jsonl` file has one JSON object per line. Times are in seconds since the start of the game.
 
 ## Log
+
+Once per minute, the game removes the lines older than `assistant.log_hours`, in game time. Only the
+first line stays. The answers then speak of "the last 180 min" and not of the start of the game.
 
 - `start`: date and seed of the island.
 - `state`, every `assistant.log_seconds`: creatures `alive`, `trees`, ripe `fruits` out of

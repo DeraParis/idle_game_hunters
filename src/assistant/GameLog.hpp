@@ -13,7 +13,9 @@ class Simulation;
 class GameLog {
 public:
     // Throws if the file cannot be written. seconds: between two lines about the populations.
-    GameLog(const std::filesystem::path& folder, int seed, double seconds);
+    // hours: of the game that are kept; the older lines are removed once per minute.
+    // oldLogs: earlier games that are kept in the folder logs, the most recent ones.
+    GameLog(const std::filesystem::path& folder, int seed, double seconds, double hours, int oldLogs);
 
     // Once per frame. Gives what the player should know: the death of the last male or female of a species.
     std::vector<std::string> update(const Simulation& simulation);
@@ -23,9 +25,11 @@ private:
     template <class Creatures>
     void follow(const std::string& name, const Creatures& creatures, double time, std::vector<std::string>& news);
     void writeState(const Simulation& simulation);
+    void removeBefore(double time);
 
+    std::filesystem::path path_;
     std::ofstream file_;
-    double seconds_, nextLook_ = 0, nextState_ = 0;
+    double seconds_, kept_, nextLook_ = 0, nextState_ = 0, nextCleaning_ = 0;
     bool started_ = false;
     std::map<std::string, std::set<int>> alive_;  // by species
     struct Count {

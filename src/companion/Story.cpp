@@ -50,6 +50,9 @@ Log readLog(const std::filesystem::path& path) {
     return log;
 }
 
+// The older lines are removed after some hours (GameLog). Then the log does not tell the whole game.
+bool isCut(const Log& log) { return !log.states.empty() && log.states.front()["time"].get<double>() > 120; }
+
 struct Cause {
     const char *start, *english, *french, *asked;  // start of the text in the log, words of the question
 };
@@ -161,7 +164,9 @@ static std::string answerLast(const std::filesystem::path& path, const std::stri
             const auto last = std::find_if(log.lasts.rbegin(), log.lasts.rend(), [&](const json& l) { return l.value("species", "") == g.species && l.value("sex", "") == sex; });
             const int now = log.states.empty() ? 0 : alive(log.states.back(), group);
             if (last == log.lasts.rend()) {
-                result += french ? "il y en a toujours eu au moins un adulte." : "there has always been at least one adult.";
+                const bool cut = isCut(log);
+                if (now > 0 || !cut) result += std::string(french ? "il y en a toujours eu au moins un adulte" : "there has always been at least one adult") + (!cut ? "." : french ? " depuis le d\u00e9but du journal." : " since the log begins.");
+                else result += french ? "le dernier est mort avant le d\u00e9but du journal." : "the last one died before the log begins.";
                 continue;
             }
             const std::string cause = last->value("cause", "");
@@ -209,7 +214,8 @@ std::string answerNumbers(const std::filesystem::path& log, const std::string& m
     const bool all = has(" (animals?|creatures?|animaux|animal|especes?|species) ") || (named.empty() && !objects && (deaths || births) && !health);
     if (named.empty() && !objects && !all) return "";
 
-    const auto states = readLog(log).states;
+    const Log read = readLog(log);
+    const auto& states = read.states;
     if (states.empty()) return say("The game has just started: nothing is counted yet.", "La partie vient de commencer : rien n'est encore compt\u00e9.");
     const json& now = states.back();
     double past = kPast;
@@ -224,6 +230,11 @@ std::string answerNumbers(const std::filesystem::path& log, const std::string& m
     // English names of the log, and French ones.
     static const std::map<std::string, std::string> names = {{"Gorillas", "Gorilles"}, {"Humans", "Humains"}, {"Goats", "Ch\u00e8vres"}, {"Rabbits", "Lapins"}};
     const std::string colon = french ? " : " : ": ";
+
+    // What the whole log covers.
+    const std::string covered = minutes(time - states.front()["time"].get<double>()), coveredDigits = covered.substr(0, covered.find(' '));
+    const std::string whole = !isCut(read) ? say("since the start", "depuis le d\u00e9but") : french ? "dans les " + coveredDigits + " derni\u00e8res min" : "in the last " + covered;
+    const std::string wholeTitle = char(std::toupper(whole[0])) + whole.substr(1);
 
     std::vector<std::string> lines;
     for (const Group& g : kGroups) {
@@ -249,7 +260,7 @@ std::string answerNumbers(const std::filesystem::path& log, const std::string& m
                 if (i > start) causesLately[what] += n;
             }
         }
-        const std::string since = say(" since the start, ", " depuis le d\u00e9but, "), lately = french ? " dans les " + length.substr(0, length.find(' ')) + " derni\u00e8res min." : " in the last " + length + ".";
+        const std::string since = " " + whole + ", ", lately = french ? " dans les " + length.substr(0, length.find(' ')) + " derni\u00e8res min." : " in the last " + length + ".";
         if (why) {
             const auto list = [&](const std::map<std::string, int>& counted) {
                 std::vector<std::pair<int, std::string>> sorted;  // the main cause first
@@ -264,21 +275,21 @@ std::string answerNumbers(const std::filesystem::path& log, const std::string& m
                                     : "In the last " + length + ", their number has " + (change < 0 ? "gone down" : change > 0 ? "gone up" : "stayed the same")) +
                             colon + some(bornLately, say(" birth", " naissance")) + say(" and ", " et ") + some(deadLately, say(" death", " mort")) + ".");
             if (deadLately > 0) lines.push_back(say("Causes of these deaths: ", "Causes de ces morts : ") + list(causesLately));
-            else if (dead > 0) lines.push_back(say("Causes of the deaths since the start: ", "Causes des morts depuis le d\u00e9but : ") + list(causes));
+            else if (dead > 0) lines.push_back(say("Causes of the deaths ", "Causes des morts ") + whole + colon + list(causes));
             continue;
         }
         if (births) lines.push_back(say("Births: ", "Naissances : ") + number(born) + since + number(bornLately) + lately);
         if (deaths) {
             std::string line = say("Deaths: ", "Morts : ") + number(dead) + since + number(deadLately) + lately, list;
             for (const auto& [cause, n] : causes) list += (list.empty() ? "" : "; ") + number(n) + " " + cause;
-            lines.push_back(line + (list.empty() ? "" : say(" Since the start: ", " Depuis le d\u00e9but : ") + list + "."));
+            lines.push_back(line + (list.empty() ? "" : " " + wholeTitle + colon + list + "."));
         }
     }
     const auto count = [&](const char* key, const std::string& title, const std::string& end = "") {
         lines.push_back(title + colon + number(now.value(key, 0)) + say(" now", " maintenant") + before(states[start].value(key, 0)) + end + ".");
     };
     if (birds) lines.push_back(say("Birds: ", "Oiseaux : ") + number(alive(now, "Birds")) + say(". Their number never changes.", ". Leur nombre ne change jamais."));
-    if (trees) count("trees", say("Trees", "Arbres"), ", " + number(states.front().value("trees", 0)) + say(" at the start", " au d\u00e9but"));
+    if (trees) count("trees", say("Trees", "Arbres"), ", " + number(states.front().value("trees", 0)) + (isCut(read) ? (french ? " il y a " + covered : " " + covered + " ago") : say(" at the start", " au d\u00e9but")));
     if (fruits) count("fruits", say("Ripe fruits", "Fruits m\u00fbrs"));
     if (houses) count("houses", say("Houses", "Maisons")), count("ruins", say("Ruins", "Ruines"));
     std::string result;

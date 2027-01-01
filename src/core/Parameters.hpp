@@ -200,6 +200,8 @@ struct AssistantParameters {
     bool run_ai;        // starts with the game, if it is installed
     int ai_threads;     // more = faster answers, but fewer images per second while it thinks
     float log_seconds;  // between two lines about the populations
+    float log_hours;    // older lines are removed from the log
+    int old_logs;       // logs of earlier games that are kept
     float chat_width;
     Vec3 player_color, ai_color;
 };
