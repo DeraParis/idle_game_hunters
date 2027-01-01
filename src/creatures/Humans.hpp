@@ -19,6 +19,7 @@ struct Human : Walker {
     HumanState state = HumanState::GrowingUp;
     double growthLeft = 0;  // child: seconds before it is an adult
     double lifeLeft = 0;    // adult: seconds before it dies; each fruit adds some
+    int fruitsEaten = 0;
     double awakeTime = 0;
     int partner = 0;        // the other member of the couple, 0 for none
     int mother = 0;         // 0 for the first humans
@@ -48,7 +49,7 @@ struct Human : Walker {
 // they see, if the parameters allow it (hunt_gorillas, hunt_goats, hunt_rabbits). Only the couples build houses, with the trees that they cut, and have
 // children there; the male then dies. The children follow their mother, and leave her when
 // they are adults. She dies at that moment if there are a male and a female among them,
-// otherwise she can find another male. A human alone that is tired rests in a house that is already built. An empty
+// otherwise she can find another male. A woman also dies after her last fruit (female_max_fruits). A human alone that is tired rests in a house that is already built. An empty
 // house becomes a ruin, that a couple repairs rather than build a new house.
 // Humans alone avoid the gorillas; the groups that do not hunt them ignore them. In a group they all
 // fight. The children grow up at once if they kill a gorilla, then leave to find a partner. A goat or

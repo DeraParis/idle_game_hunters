@@ -22,10 +22,12 @@ const std::vector<KnownSetting>& knownSettings() {
         {"gorillas.max_children", "most children at a birth; more = more gorillas"},
         {"gorillas.female_hunger_delay", "seconds that a female lives without eating; more = fewer die of hunger"},
         {"gorillas.male_hunger_delay", "the same for a male"},
+        {"gorillas.female_max_fruits", "fruits that an adult female eats before she dies; more = more gorillas"},
         {"gorillas.growth_time", "seconds before a child is adult"},
         {"humans.min_children", "fewest children at a birth"},
         {"humans.max_children", "most children at a birth; more = more humans"},
         {"humans.life_per_fruit", "seconds of life that a human gets from a fruit; more = more humans survive"},
+        {"humans.female_max_fruits", "fruits that a woman eats before she dies; more = more humans"},
         {"humans.initial_life", "seconds of life of a new adult"},
         {"humans.growth_time", "seconds before a child is adult"},
         {"humans.few_humans", "under this number of humans, a brother and a sister can be a couple; more = more couples"},
@@ -120,9 +122,9 @@ int effectOn(const std::string& species, const Change& change, const json& befor
     // Settings that give more of the species when they go up, then those that give fewer. The others,
     // such as the speeds or the time to grow, have no sure effect.
     static const std::map<std::string, std::pair<std::set<std::string>, std::set<std::string>>> known = {
-        {"gorillas", {{"gorillas.min_children", "gorillas.max_children", "gorillas.female_hunger_delay", "gorillas.male_hunger_delay", "fruits.life_seconds"},
+        {"gorillas", {{"gorillas.min_children", "gorillas.max_children", "gorillas.female_hunger_delay", "gorillas.male_hunger_delay", "gorillas.female_max_fruits", "fruits.life_seconds"},
                       {"fruits.regrow_seconds", "humans.hunt_gorillas", "humans.alone_chance"}}},
-        {"humans", {{"humans.min_children", "humans.max_children", "humans.life_per_fruit", "humans.initial_life", "humans.few_humans", "fruits.life_seconds"}, {"fruits.regrow_seconds"}}},
+        {"humans", {{"humans.min_children", "humans.max_children", "humans.life_per_fruit", "humans.female_max_fruits", "humans.initial_life", "humans.few_humans", "fruits.life_seconds"}, {"fruits.regrow_seconds"}}},
         {"goats", {{"goats.min_children", "goats.max_children", "goats.life_time", "goats.crowded_home"}, {"goats.fight_death_chance", "humans.hunt_goats", "humans.goat_alone_chance"}}},
         {"rabbits", {{"rabbits.min_children", "rabbits.max_children", "rabbits.life_time", "rabbits.crowded_home"}, {"rabbits.fight_death_chance", "humans.hunt_rabbits", "humans.rabbit_alone_chance"}}}};
     const auto found = known.find(species);
@@ -131,14 +133,16 @@ int effectOn(const std::string& species, const Change& change, const json& befor
     return found->second.first.count(change.setting) ? up : found->second.second.count(change.setting) ? -up : 0;
 }
 
-Change usualChange(const std::string& parameters, const std::string& species, int direction) {
+std::string nameOf(const Change& change) { return change.setting + " " + change.value.dump(); }
+
+Change usualChange(const std::string& parameters, const std::string& species, int direction, const std::set<std::string>& refused) {
     static const std::map<std::string, std::string> life = {{"gorillas", "gorillas.female_hunger_delay"}, {"humans", "humans.life_per_fruit"}, {"goats", "goats.life_time"}, {"rabbits", "rabbits.life_time"}};
     const json now = json::parse(parameters);
     Change children{species + ".max_children", nullptr}, longer{life.at(species), nullptr};
     children.value = valueOf(now, children.setting).get<int>() + direction;
     longer.value = std::round(valueOf(now, longer.setting).get<double>() * (direction > 0 ? 1.5 : 1 / 1.5));
     for (const Change& change : {children, longer})
-        if (whyNot(parameters, change).empty()) return change;
+        if (!refused.count(nameOf(change)) && whyNot(parameters, change).empty()) return change;
     return {};
 }
 

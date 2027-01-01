@@ -51,7 +51,7 @@ grows again: a long game slowly loses its forest.
 
 A male eats, then looks for a female and brings her a fruit. He dies after mating, and she raises 1
 to 3 children, who become adults after 15 minutes. Hunger is the great danger of a female: she dies
-after 5 minutes without a fruit, a male after 20.
+after 5 minutes without a fruit, a male after 20. She also dies after eating 15 fruits as an adult.
 
 Gorillas never attack first, but they defend themselves against the humans that come for them.
 
@@ -63,7 +63,7 @@ Gorillas never attack first, but they defend themselves against the humans that 
 
 Humans live fast: they start with 30 seconds of life, and each fruit gives 35 more. A man looks for
 a woman, then they stay together to hunt and to build. Children take the family name of their mother
-and are adults after 5 minutes.
+and are adults after 5 minutes. A woman dies after eating 15 fruits.
 
 A human alone keeps away from gorillas. A group, which is a couple or a mother with her children, can
 hunt the gorillas, goats and rabbits that it sees. This is off at the start: turn it on with
@@ -120,7 +120,8 @@ your camera.
 ### One family after another
 
 Gorilla, human, goat and rabbit fathers die after having children. The mother dies too when her children
-become adults, if there are a son and a daughter among them; otherwise she can have others. So each
+become adults, if there are a son and a daughter among them; otherwise she can have others.
+Female gorillas and women also die after their last fruit (`female_max_fruits`, 15 for each). So each
 species lives only as long as its young find each other, and no two islands have the same story.
 
 ## Build and run
@@ -280,6 +281,9 @@ flowchart TD
     mother -- "adult children: a son and a daughter" --> last["She dies at that moment"]
 ```
 
+A woman also dies as soon as she has finished her last fruit (`humans.female_max_fruits`), whatever she
+is doing; her young children then grow up alone.
+
 Several times per second, a human that is free takes the first of these decisions that applies:
 
 1. In a group (a couple, or a mother with children), not starving, if `hunt_gorillas` is on: attack a
@@ -312,6 +316,9 @@ flowchart TD
     grown --> male
     grown --> female
 ```
+
+An adult female also dies after her last fruit (`gorillas.female_max_fruits`), whether she found it or
+received it. The fruits that she ate as a child do not count.
 
 Gorillas never attack first. An adult that sees a human coming to attack it goes for that human,
 unless it is eating or busy with another gorilla. It leaves the other humans alone.

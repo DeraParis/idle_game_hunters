@@ -109,6 +109,9 @@ int main(int argc, char** argv) {
             Before& before = found->second;
             const Human& b = before.h;
             if (!h->isAlive() && b.isAlive()) ++events["death: " + h->causeOfDeath + (b.isAdult() ? "" : " (child)")];
+            if (!h->isAlive() && b.isAlive() && h->causeOfDeath.starts_with("Died after eating"))
+                check(h->sex == Sex::Female && b.isAdult() && b.state == State::Eating && h->fruitsEaten == rules.female_max_fruits, "only women die after their last fruit");
+            if (h->isAlive() && h->sex == Sex::Female) check(h->fruitsEaten < rules.female_max_fruits, "no fruit after the last one");
             if (!h->isAlive() && b.isAlive() && h->causeOfDeath.starts_with("Died after having")) {
                 ++fathersDead;
                 check(h->sex == Sex::Male && b.isInHouse(), "only a man in a house dies after having children");
@@ -166,6 +169,7 @@ int main(int argc, char** argv) {
             } else if (h->isAlive() && h->isAdult()) {
                 const double change = h->lifeLeft - b.lifeLeft + dt;
                 check(std::abs(change) < 1e-3 || std::abs(change - rules.life_per_fruit) < 1e-3, "life left");
+                check(h->fruitsEaten == b.fruitsEaten + (change > 1e-3), "each meal is counted");
             }
             if (h->partner) {
                 const auto partner = present.find(h->partner);

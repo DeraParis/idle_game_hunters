@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "assistant/Chat.hpp"
@@ -79,7 +80,7 @@ std::string instructions(const json& values) {
         "You are the assistant of an idle game. The player watches an island where gorillas, humans, goats, rabbits and birds live alone. "
         "You read facts about the island and help the player to understand them, or to change the settings of the game.\n"
         "Life on the island: there are mountains, meadows, rivers and the sea around. Gorillas and humans eat the fruits of the trees. Goats live on the mountains, rabbits in the meadows, and both eat nothing. "
-        "A male dies after having children: this is normal. A mother dies when she has raised a son and a daughter: this is normal too. "
+        "A male dies after having children: this is normal. A mother dies when she has raised a son and a daughter: this is normal too. A female gorilla or human also dies after eating a fixed number of fruits (female_max_fruits). "
         "Humans cut trees to build houses, and cut trees never grow again.\n"
         "Rules for your answer:\n"
         "- Write in the language of the player's message, in one to three short sentences.\n"
@@ -213,20 +214,33 @@ private:
             const std::vector<Change> changes = std::exchange(proposed_, {});
             const Reply reply = understand(message);
             if (reply == Reply::Yes) return apply(changes);
-            if (reply == Reply::No) return say("OK, nothing changes.");
+            if (reply == Reply::No) {
+                for (const Change& change : changes) refused_.insert(nameOf(change));
+                return say("OK, nothing changes.");
+            }
             say("I drop my last proposal, and I look at your new message.");
         }
         if (const std::string numbers = answerNumbers(folder_ / "log.jsonl", message); !numbers.empty()) {
             remember(message, numbers);
             return say(numbers);  // the model often mixes up numbers
         }
-        status_.set("Thinking");
-        const std::string raw = brain_->ask(question(message), grammar_);
-        const json reply = json::parse(raw, nullptr, false);
+        const std::string parameters = readFile(folder_ / "parameters.json");
+        const std::map<std::string, int> wishes = wishesIn(message);
+        if (wishes.size() == 1 && wishes.begin()->second > 0 && isOnlyWishes(message) && isLost(folder_ / "log.jsonl", wishes.begin()->first)) {
+            const std::string text = isFrench(message) ? "Aucun r\u00e9glage ne peut plus les sauver dans cette partie : il ne reste aucun m\u00e2le, ou aucune femelle, m\u00eame parmi les petits."
+                                                       : "No setting can save them any more in this game: no male, or no female, is left, even among the young.";
+            remember(message, text);
+            return say(text);
+        }
+        const bool simple = isSimple(message, wishes, parameters);
+        json reply = {{"answer", ""}, {"changes", json::array()}};
+        if (!simple) {
+            status_.set("Thinking");
+            reply = json::parse(brain_->ask(question(message), grammar_), nullptr, false);
+        }
         if (!reply.is_object()) throw std::runtime_error("the model did not finish its answer. Please ask in another way.");
 
         std::string text = reply["answer"].get<std::string>(), list, refused;
-        const std::string parameters = readFile(folder_ / "parameters.json");
         const json before = json::parse(parameters);
         std::string next = parameters;
         const auto propose = [&](const Change& change) {
@@ -234,14 +248,14 @@ private:
             list += "\n" + change.setting + ": " + valueOf(before, change.setting).dump() + " -> " + change.value.dump() + " (" + meaningOf(change.setting) + ")";
             proposed_.push_back(change);
         };
-        const std::map<std::string, int> wishes = wishesIn(message);
-        std::map<std::string, int> wrongWay;
+        std::map<std::string, int> corrected;  // wishes that the program answers itself
+        if (simple) corrected = wishes;
         for (const json& c : reply["changes"]) {
             Change change{c["setting"].get<std::string>(), c["value"]};
             if (valueOf(before, change.setting).is_number_float()) change.value = change.value.get<double>();
             const auto against = std::find_if(wishes.begin(), wishes.end(), [&](const auto& w) { return effectOn(w.first, change, valueOf(before, change.setting)) == -w.second; });
             if (against != wishes.end()) {
-                wrongWay.insert(*against);
+                corrected.insert(*against);
                 continue;
             }
             if (valueOf(before, change.setting) == change.value) continue;
@@ -251,21 +265,35 @@ private:
             }
             propose(change);
         }
-        if (!wrongWay.empty()) text = correction(wrongWay, propose, next, list.empty(), isFrench(message));
+        if (!corrected.empty()) {
+            // Keeps what already goes the right way.
+            const auto isServed = [&](const std::string& species, int direction) {
+                return std::any_of(proposed_.begin(), proposed_.end(), [&](const Change& c) { return effectOn(species, c, valueOf(before, c.setting)) == direction; });
+            };
+            text = usualAnswer(corrected, propose, next, isServed, isFrench(message));
+        }
         remember(message, text);
         if (!list.empty()) text += "\n\nProposal:" + list + "\nApply it? Answer yes (oui) or no (non).";
         say(text + refused);
     }
 
-    // The model went the wrong way: its words are wrong too. If nothing else is left, a usual change replaces its own.
-    static std::string correction(const std::map<std::string, int>& wishes, const std::function<void(const Change&)>& propose, const std::string& parameters, bool nothingLeft, bool french) {
+    // A clear request needs no model, which is slow. But the model takes over if the player has already
+    // refused the usual changes.
+    bool isSimple(const std::string& message, const std::map<std::string, int>& wishes, const std::string& parameters) const {
+        return isOnlyWishes(message) && std::all_of(wishes.begin(), wishes.end(), [&](const auto& wish) { return !usualChange(parameters, wish.first, wish.second, refused_).setting.empty(); });
+    }
+
+    // For a clear request, or if the model went the wrong way: its words are then wrong too. A usual
+    // change replaces its own, unless another one already does what the player wants.
+    std::string usualAnswer(const std::map<std::string, int>& wishes, const std::function<void(const Change&)>& propose, const std::string& parameters,
+                            const std::function<bool(const std::string&, int)>& isServed, bool french) const {
         static const std::map<std::string, std::string> names = {{"gorillas", "gorilles"}, {"humans", "humains"}, {"goats", "ch\u00e8vres"}, {"rabbits", "lapins"}};
         std::string wanted;
-        bool found = !nothingLeft;
+        bool found = false;
         for (const auto& [species, direction] : wishes) {
             wanted += (wanted.empty() ? "" : ", ") + std::string(french ? (direction > 0 ? "plus de " : "moins de ") + names.at(species) : (direction > 0 ? "more " : "fewer ") + species);
-            if (!nothingLeft) continue;
-            if (const Change change = usualChange(parameters, species, direction); !change.setting.empty()) propose(change), found = true;
+            if (isServed(species, direction)) found = true;
+            else if (const Change change = usualChange(parameters, species, direction, refused_); !change.setting.empty()) propose(change), found = true;
         }
         if (!found) return french ? "Je n'ai pas trouv\u00e9 de r\u00e9glage pour avoir " + wanted + "." : "I found no setting to get " + wanted + ".";
         return french ? "Pour avoir " + wanted + ", voici ma proposition." : "To get " + wanted + ", here is my proposal.";
@@ -288,7 +316,7 @@ private:
     std::string question(const std::string& message) const {
         std::string text;
         if (!lastMessage_.empty()) text += "Before, the player wrote: " + lastMessage_ + "\nand you answered: " + lastAnswer_ + "\n\n";
-        text += "Facts now, already calculated:\n" + tellStory(folder_ / "log.jsonl");
+        text += "Facts now, already calculated:\n" + tellStory(folder_ / "log.jsonl", message);
         const auto changed = differences(currentValues());
         if (!changed.empty()) text += "Settings that have another value now:";
         for (const std::string& one : changed) text += " " + one + ";";
@@ -305,6 +333,7 @@ private:
     json values_;  // that the model has read
     std::string grammar_;
     std::vector<Change> proposed_;
+    std::set<std::string> refused_;  // settings with the value that the player did not want
     std::string lastMessage_, lastAnswer_;  // more would be slow to read, and the model would repeat it
 };
 

@@ -86,6 +86,17 @@ double Gorillas::hungerDelay(Sex sex) const {
     return sex == Sex::Male ? p_.male_hunger_delay : p_.female_hunger_delay;
 }
 
+void Gorillas::getsFruit(Gorilla& adult) const {
+    adult.hungerLeft = hungerDelay(adult.sex);
+    ++adult.fruitsEaten;
+}
+
+// She finishes her meal, or her fight, before she dies.
+bool Gorillas::hasEatenAll(const Gorilla& g) const {
+    return g.sex == Sex::Female && g.fruitsEaten >= p_.female_max_fruits && g.state != State::Eating && g.state != State::BeingFed &&
+           g.state != State::Attacking && g.state != State::Fighting;
+}
+
 void Gorillas::enter(Gorilla& g, State state, double duration) {
     g.state = state;
     restart(g, duration);
@@ -103,6 +114,8 @@ void Gorillas::live(Gorilla& g, float seconds) {
         if (g.hungerLeft <= 0) die(g, "Died of hunger");
         else if (g.state == State::Attacking || g.state == State::Fighting || isAttacked(g)) attack(g, seconds);
         else if (time_ >= g.standsStillUntil) liveAsAdult(g, seconds);
+        // At once, before another gorilla brings her one more.
+        if (g.isAlive() && hasEatenAll(g)) die(g, "Died after eating " + std::to_string(g.fruitsEaten) + " fruits");
         if (g.sex == Sex::Female) leaveFootprint(g);
         observe(g, scale(g));
     }
@@ -259,7 +272,7 @@ void Gorillas::takeFruitAsAdult(Gorilla& g) {
     if (!takeFruit(g)) {
         enterFirstState(g);
     } else if (!g.hasEaten) {
-        g.hungerLeft = hungerDelay(g.sex);
+        getsFruit(g);
         enter(g, State::Eating, p_.eat_time);
     } else {
         g.carriesFruit = true;
@@ -284,7 +297,7 @@ void Gorillas::feed(Gorilla& male, Gorilla& female) {
     male.carriesFruit = false;
     enter(male, State::Feeding, p_.eat_time);
     enter(female, State::BeingFed);
-    female.hungerLeft = p_.female_hunger_delay;
+    getsFruit(female);
     female.yaw = male.yaw + kPi;  // face to face
 }
 
@@ -503,7 +516,7 @@ void Gorillas::liveAsChild(Gorilla& child, float seconds) {
             if (takes && length(child.position - mother->position) < 10) mother->standsStillUntil = time_ + step_ * 2;
             if (!follow(child, *mother, 1.8f, seconds) || !takes) break;
             child.carriesFruit = false;
-            mother->hungerLeft = p_.female_hunger_delay;
+            getsFruit(*mother);
             enter(*mother, State::Eating, p_.eat_time);
             enter(child, State::GrowingUp);
             break;
@@ -617,6 +630,7 @@ std::optional<Description> Gorillas::describe(int id) const {
     }
     if (g->isAdult()) d.rows.push_back({"Dies of hunger in", clockText(g->hungerLeft)});
     else d.rows.push_back({"Adult in", clockText(g->growthLeft)});
+    if (g->isAdult() && !male) d.rows.push_back({"Fruits eaten", std::to_string(g->fruitsEaten) + " / " + std::to_string(p_.female_max_fruits)});
     if (g->isAdult() && male) d.rows.push_back({"Has eaten", g->hasEaten ? "Yes" : "No"});
     if (!g->isAdult() || male) d.rows.push_back({"Carries a fruit", g->carriesFruit ? "Yes" : "No"});
     return d;

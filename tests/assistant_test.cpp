@@ -153,7 +153,19 @@ static void testLog(const fs::path& folder, const Parameters& p) {
     log.note(simulation, "settings", "faster");
     for (int i = 0; i < 20 * 300; ++i) simulation.update(0.05f, {0, 1000, 0}, {}), log.update(simulation);
 
+    fast.goats.life_time = 1;  // no goat is left
+    simulation.apply(fast);
+    std::string news;
+    for (int i = 0; i < 20 * 3; ++i) {
+        simulation.update(0.05f, {0, 1000, 0}, {});
+        for (const auto& text : log.update(simulation)) news += text + "\n";
+    }
+    check(news.find("The last male goat died at 5:0") != std::string::npos && news.find("The last female goat died at 5:0") != std::string::npos &&
+          news.find("(Died of old age). There is no young female left either: Goats will disappear.") != std::string::npos, "the death of the last ones is told: " + news);
+    check(answerNumbers(folder / "log.jsonl", "When did the last female goat die?").find("Female goats: the last one died at 5:0") == 0, "the log gives the time of the last death");
+
     const auto lines = readLines(folder / "log.jsonl");
+    check(std::count_if(lines.begin(), lines.end(), [](const json& l) { return l["type"] == "last" && l["species"] == "Goats" && l["sex"] == "female"; }) == 1, "one line for the last female");
     check(lines[0]["type"] == "start" && lines[1]["type"] == "settings", "first lines");
     std::map<std::string, int> expected;
     int states = 0, births = 0;
@@ -172,6 +184,8 @@ static void testLog(const fs::path& folder, const Parameters& p) {
                 for (const auto& [cause, count] : line["deaths"][species].items()) expected[species] -= count.get<int>(), check(cause != "Unknown" && !cause.empty(), "the causes are known");
             check(std::abs(expected[species] - total(line, word)) <= 3, "births and deaths explain the numbers");  // not counted at the same moment
         }
+        for (const auto& [species, children] : {std::pair{"Goats", "Goat children"}, {"Rabbits", "Rabbit children"}, {"Gorillas", "Gorilla children"}, {"Humans", "Human children"}})
+            check(std::abs(line["young"][species]["male"].get<int>() + line["young"][species]["female"].get<int>() - line["alive"][children].get<int>()) <= 3, "young males and females");
         ++states;
     }
     check(states == int(300 / p.assistant.log_seconds) || states == int(300 / p.assistant.log_seconds) + 1, "one line per period");
@@ -245,6 +259,13 @@ static void testWords(const std::string& original) {
     for (const char* m : {"Pourquoi plus de lapins ?", "Why are there fewer goats?", "Je ne veux plus de lapins", "I don't want more goats", "more goats than rabbits", "more goat fights", "Combien de lapins ?",
                           "more goats, no, fewer goats", "Goats run too fast", "more fruits for the gorillas", "Humans kill too many goats", "hello", ""}) wish(m, {});
 
+    for (const char* m : {"find a way to reduce rabbits", "Reduce the rabbit population", "Diminue les lapins un peu"}) wish(m, {{"rabbits", -1}});
+    wish("reduce the rabbits speed", {});
+    for (const char* m : {"Trop de lapins !", "find a way to reduce rabbits", "I want more goats please", "Il n'y a pas assez de gorilles", "More goats and fewer humans", "How can I get more gorillas?", "R\u00e9duis le nombre de ch\u00e8vres"})
+        check(isOnlyWishes(m), std::string("only a wish: ") + m);
+    for (const char* m : {"more goats in the valleys", "fewer rabbits, hunt them", "more goats but slower", "Trop de lapins meurent", "fewer female rabbits", "Plus de lapins sans changer les naissances", "more goats, set life to 2000", "hello", "Why do goats die?"})
+        check(!isOnlyWishes(m), std::string("more than a wish: ") + m);
+
     const json p = json::parse(original);
     const auto effect = [&](const char* species, const char* setting, json value) { return effectOn(species, {setting, value}, valueOf(p, setting)); };
     check(effect("gorillas", "gorillas.max_children", 100) == 1 && effect("gorillas", "gorillas.max_children", 0) == -1, "effect of the children");
@@ -253,6 +274,9 @@ static void testWords(const std::string& original) {
     for (const std::string species : {"gorillas", "humans", "goats", "rabbits"})
         for (const int direction : {1, -1}) {
             const Change c = usualChange(original, species, direction);
+            const Change other = usualChange(original, species, direction, {nameOf(c)});
+            check(!other.setting.empty() && other.setting != c.setting && effectOn(species, other, valueOf(p, other.setting)) == direction, "another change after a refusal, " + species);
+            check(usualChange(original, species, direction, {nameOf(c), nameOf(other)}).setting.empty(), "nothing usual is left");
             check(!c.setting.empty() && whyNot(original, c).empty() && effectOn(species, c, valueOf(p, c.setting)) == direction, "usual change of " + species);
         }
 }
@@ -274,11 +298,29 @@ static void testNumbers(const fs::path& folder) {
     gives("How are the goats?", goats + "\nBirths: 13 since the start, 9 in the last 10 min.\nDeaths: 6 since the start, 5 in the last 10 min. Since the start: 4 fathers, after a birth; 1 killed by humans; 1 of old age.");
     check(answerNumbers(log, "Combien de ch\u00e8vres sont mortes de faim ?").find("0 de faim") != std::string::npos, "a cause without deaths");
     check(answerNumbers(log, "How many goats died in the last 20 minutes?").find("6 in the last 20 min") != std::string::npos, "the asked time");
+    write(log, R"({"type":"last","time":754,"species":"Humans","sex":"male","cause":"Died of hunger","young":2,"text":"x"})" "\n", true);
+    gives("When did the last man die?", "Men: the last one died at 12:34 (Died of hunger). Adults now: 0.");
+    gives("Quand est mort le dernier homme ?", "Hommes : mort du dernier \u00e0 12:34 (de faim). Adultes maintenant : 0.");
+    gives("When did the last woman die?", "Women: there has always been at least one adult.");
+    const std::string why = goats + "\nIn the last 10 min, their number has gone up: 9 births and 5 deaths.\nCauses of these deaths: 4 fathers, after a birth; 1 killed by humans.";
+    gives("Why do goats die?", why);
+    gives("Why are there fewer goats?", why);
+    gives("Why did goats die in the last 10 minutes?", why);
+    gives("Pourquoi y a-t-il moins de ch\u00e8vres ?", "Ch\u00e8vres : 30 maintenant (1 m\u00e2le, 22 femelles, 7 petits), 13 il y a 10 min.\nDans les 10 derni\u00e8res min, leur nombre a augment\u00e9 : 9 naissances et 5 morts.\n"
+          "Causes de ces morts : 4 p\u00e8res, apr\u00e8s une naissance; 1 tu\u00e9s par des humains.");
+    gives("Why did the last man die?", "Men: the last one died at 12:34 (Died of hunger). Adults now: 0.");
+    check(isLost(log, "gorillas") && !isLost(log, "goats") && !isLost(folder / "none.jsonl", "goats"), "species that cannot be saved");
+    const std::string one = tellStory(log, "Why do goats die?"), two = tellStory(log, "Les humains et les ch\u00e8vres ?");
+    check(one.find("Goats: 30") != std::string::npos && one.find("Rabbits") == std::string::npos && one.find("fruits") == std::string::npos && one.size() * 2 < tellStory(log).size(), "a short story about one species");
+    check(two.find("Goats: 30") != std::string::npos && two.find("Humans:") != std::string::npos && two.find("Gorillas") == std::string::npos && two.find("fruits") != std::string::npos, "a story about two species");
+    check(tellStory(log, "What happens?") == tellStory(log), "the whole story without a species");
+    write(folder / "lost.jsonl", R"({"type":"state","time":9,"alive":{"Men":3,"Human children":2},"young":{"Humans":{"male":2,"female":0}}})" "\n");
+    check(isLost(folder / "lost.jsonl", "humans"), "the young are all males");
     gives("How many trees?", "Trees: 90 now, 98 10 min ago, 100 at the start.");
     gives("Combien d'oiseaux ?", "Oiseaux : 70. Leur nombre ne change jamais.");
     check(answerNumbers(log, "How many animals are dead?").find("Rabbits") != std::string::npos, "all the species");
-    for (const char* m : {"Trop de ch\u00e8vres !", "Why do goats die?", "How many children can goats have?", "Combien de temps vivent les ch\u00e8vres ?", "How many stars?", "Combien ?", "Augmente le nombre de ch\u00e8vres",
-                          "How are you?", "hello"}) gives(m, "");
+    for (const char* m : {"Trop de ch\u00e8vres !", "How many children can goats have?", "Combien de temps vivent les ch\u00e8vres ?", "How many stars?", "Combien ?", "Augmente le nombre de ch\u00e8vres",
+                          "How are you?", "hello", "Why do goats fight?", "Why do humans kill goats?", "Why do goats die, and can you change it?", "Why are goats faster?", "Pourquoi les humains chassent moins de ch\u00e8vres ?", "Why is the sky blue?", "more goats"}) gives(m, "");
 }
 
 int main(int argc, char** argv) {

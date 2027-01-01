@@ -18,6 +18,7 @@ struct Gorilla : Walker {
     bool carriesFruit = false;  // male: for a female; child: for its mother
     Vec3 fruitColor;
     double hungerLeft = 0;      // adult: seconds before it dies of hunger
+    int fruitsEaten = 0;        // since it is an adult
     double growthLeft = 0;      // child: seconds before it is an adult
     std::string causeOfDeath;
 
@@ -40,7 +41,7 @@ struct Gorilla : Walker {
 // the fruit trees that she sees on her way when she is hungry. She dies at the moment when her
 // children become adults if there are a male and a female among those born together; otherwise
 // she lives on. The children follow her, eat fruits and bring her some. Adults die of hunger if they
-// do not eat in time. They never attack a human first: an adult only goes for one that it sees
+// do not eat in time, and an adult female dies after her last fruit (female_max_fruits). They never attack a human first: an adult only goes for one that it sees
 // coming to attack it, unless it is busy with a meal or with another gorilla. See Fights for
 // what follows.
 class Gorillas : public Walkers, public Prey {
@@ -88,6 +89,8 @@ private:
     static void enter(Gorilla& gorilla, GorillaState state, double duration = 0);
     static GorillaState firstState(Sex sex);
     double hungerDelay(Sex sex) const;
+    void getsFruit(Gorilla& adult) const;  // to eat
+    bool hasEatenAll(const Gorilla& g) const;
     static void enterFirstState(Gorilla& gorilla);
     bool isFreeFemale(const Gorilla& gorilla) const;
     bool isFreeMale(const Gorilla& gorilla) const;

@@ -12,3 +12,5 @@ std::string plainText(const std::string& message);
 std::vector<std::string> speciesIn(const std::string& message);
 // For each species, 1 if the player clearly wants more of them, -1 for fewer. Nothing when in doubt.
 std::map<std::string, int> wishesIn(const std::string& message);
+// True if the message says nothing more than its wishes: no reason, no way to do it, no number.
+bool isOnlyWishes(const std::string& message);

@@ -94,6 +94,7 @@ struct CreatureParameters {
 struct GorillaParameters {
     int initial_males, initial_females, min_children, max_children;
     float female_hunger_delay, male_hunger_delay;  // without eating, before it dies
+    int female_max_fruits;  // an adult female dies once she has eaten as many
     float growth_time;
     float hungry_male, hungry_female;  // hunger left when it looks for food
     float child_meal_delay, mother_wants_fruit, child_range;
@@ -105,6 +106,7 @@ struct HumanParameters {
     int initial_males, initial_females, min_children, max_children;
     int few_humans;                      // below this number, brothers and sisters can be a couple
     float initial_life, life_per_fruit;  // also of a new adult
+    int female_max_fruits;               // a woman dies once she has eaten as many
     float growth_time;
     bool hunt_gorillas, hunt_goats, hunt_rabbits;  // what the groups go for
     float alone_chance, fighter_chance;  // to win a fight: alone, and added by each other fighter

@@ -7,17 +7,17 @@
 
 namespace {
 struct Species {
-    const char *name, *words, *several;  // several: a "goat fight" is not a wish about goats
+    const char *name, *words, *several, *one;  // several: a "goat fight" is not a wish about goats
 };
-constexpr Species kSpecies[] = {{"gorillas", "gorill", "gorillas|gorilles"},
-                                {"humans", "human|humain|homme|femme|men |women |people ", "humans|humains|humaines|hommes|femmes|men|women|people"},
-                                {"goats", "goat|chevre|bouc", "goats|chevres|boucs"},
-                                {"rabbits", "rabbit|lapin", "rabbits|lapins|lapines"}};
+constexpr Species kSpecies[] = {{"gorillas", "gorill", "gorillas|gorilles", "gorilla"},
+                                {"humans", "human|humain|homme|femme|man |woman |men |women |people ", "humans|humains|humaines|hommes|femmes|men|women|people", "human"},
+                                {"goats", "goat|chevre|bouc", "goats|chevres|boucs", "goat"},
+                                {"rabbits", "rabbit|lapin", "rabbits|lapins|lapines", "rabbit"}};
 
 bool has(const std::string& text, const std::string& words) { return std::regex_search(text, std::regex(words)); }
 
 // Of one part of a sentence that names one species.
-int wishOf(std::string part, const std::string& species) {
+int wishOf(std::string part, const std::string& species, const std::string& one) {
     if (has(part, " (why|pourquoi|are there|is there|y a t il|est ce qu il y a|combien|how many) ")) return 0;  // a question
     const std::string enough = std::regex_replace(part, std::regex(" (pas assez|(not|aren t|isn t) enough) "), " trop peu ");
     if (enough != part) part = std::regex_replace(enough, std::regex(" (n|ne) "), " ");
@@ -26,15 +26,18 @@ int wishOf(std::string part, const std::string& species) {
     const std::string small = "( (of|the|de|des|d|les|l|male|males|female|females|femelles?|mountain|young|baby|wild|petits?|jeunes?))* ", them = "(" + species + ") ";
     const std::string number = " (the |le |la )?(number|nombre|population|quantity|quantite)";
     const std::string more = " (more|plus|too few|trop peu|davantage)", fewer = " (fewer|less|moins|too many|too much|trop)";
-    const std::string up = " (increase|raise|augmente[a-z]*)" + number, down = " (reduce|decrease|lower|reduis|reduire|diminue[a-z]*|baisse[a-z]*)" + number;
+    const std::string raise = " (increase|raise|augmente[a-z]*)", reduce = " (reduce|decrease|lower|reduis|reduire|diminue[a-z]*|baisse[a-z]*)";
+    const std::string up = raise + number, down = reduce + number;
+    // "Reduce the rabbits" or "the rabbit population", but not "reduce the rabbits speed".
+    const std::string whole = small + "(" + them + "(please |stp |svp |a bit |a little |un peu )?$|(" + one + ") (population|numbers?) )";
     const std::string are = " " + them + "(are|sont) ";
     if (has(part, " (die|dies|died|dying|dead|deaths?|meur[a-z]*|mort[a-z]*|mour[a-z]*|disappear[a-z]*|disparai[a-z]*) ")) {
         const bool tooMuch = has(part, " (fewer|less|moins|too many|trop)( de| of| [a-z]+)? (deaths?|morts?) ") || has(part, fewer + small + them) ||
                              has(part, " " + them + ".*(too much|too many|too often|too fast|too soon|trop( vite| souvent| tot)?) ");
         return tooMuch ? 1 : 0;
     }
-    if (has(part, more + small + them) || has(part, up + small + them) || has(part, are + "trop peu nombreu")) return 1;
-    if (has(part, fewer + small + them) || has(part, down + small + them) || has(part, are + "(too numerous|trop nombreu)")) return -1;
+    if (has(part, more + small + them) || has(part, up + small + them) || has(part, raise + whole) || has(part, are + "trop peu nombreu")) return 1;
+    if (has(part, fewer + small + them) || has(part, down + small + them) || has(part, reduce + whole) || has(part, are + "(too numerous|trop nombreu)")) return -1;
     return 0;
 }
 }  // namespace
@@ -98,10 +101,32 @@ std::map<std::string, int> wishesIn(const std::string& message) {
         const auto named = speciesIn(part);
         if (named.size() != 1) continue;  // "more goats than rabbits" is not clear enough
         for (const Species& s : kSpecies) {
-            const int wish = named[0] == s.name ? wishOf(part, s.several) : 0;
+            const int wish = named[0] == s.name ? wishOf(part, s.several, s.one) : 0;
             if (wish != 0 && !wishes.emplace(s.name, wish).second && wishes[s.name] != wish) unclear.insert(s.name);
         }
     }
     for (const auto& name : unclear) wishes.erase(name);
     return wishes;
+}
+
+bool isOnlyWishes(const std::string& message) {
+    if (wishesIn(message).empty()) return false;
+    // Everything else, such as "more goats in the valleys" or "fewer rabbits, hunt them", goes to the model.
+    static const std::set<std::string> simple = {
+        "i", "we", "you", "want", "would", "like", "need", "can", "could", "please", "there", "are", "is", "the", "a", "an", "of", "to", "get", "have", "make", "give", "me", "us", "find", "way", "how",
+        "on", "this", "island", "game", "now", "still", "really", "much", "many", "far", "bit", "little", "lot", "some", "too", "few", "fewer", "less", "more", "not", "enough", "aren", "isn", "t", "s",
+        "reduce", "decrease", "lower", "increase", "raise", "number", "numbers", "population", "quantity", "numerous", "and", "but", "ok", "hello", "hi", "d", "ll", "should", "be",
+        "je", "j", "on", "nous", "tu", "peux", "peut", "pouvez", "veux", "voudrais", "voudrait", "aimerais", "faut", "faudrait", "il", "y", "n", "ne", "en", "pas", "assez", "trop", "peu", "plus", "moins", "davantage",
+        "de", "des", "du", "d", "le", "la", "les", "l", "un", "une", "sont", "est", "avoir", "mettre", "mets", "met", "faire", "fais", "trouve", "moyen", "comment", "pour", "sur", "ile", "jeu", "ici", "maintenant",
+        "encore", "vraiment", "beaucoup", "stp", "svp", "s", "te", "plait", "vous", "merci", "bonjour", "salut", "et", "mais", "que", "ait", "nombre", "quantite", "nombreux", "nombreuses", "reduis", "reduire",
+        "diminue", "diminuer", "baisse", "baisser", "augmente", "augmenter"};
+    std::string rest = plainText(message);
+    for (const Species& s : kSpecies) rest = std::regex_replace(rest, std::regex(std::string(" (") + s.several + "|" + s.one + ")(?= )"), " ");
+    std::string word;
+    for (const char c : rest) {
+        if (c != ' ' && c != '.') word += c;
+        else if (!word.empty() && !simple.count(word)) return false;
+        else word.clear();
+    }
+    return true;
 }

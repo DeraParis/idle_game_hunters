@@ -166,6 +166,10 @@ void Humans::live(Human& h, float seconds) {
         h.timer -= seconds;
         if (h.timer > 0) return;
         h.lifeLeft += p_.life_per_fruit;
+        if (++h.fruitsEaten >= p_.female_max_fruits && h.sex == Sex::Female) {
+            die(h, "Died after eating " + std::to_string(h.fruitsEaten) + " fruits");
+            return;
+        }
         enter(h, isFollower(h) ? State::Following : State::GoingToFood);
     } else if (isFollower(h)) {
         liveAsFollower(h, *partnerOf(h), seconds);
@@ -844,6 +848,7 @@ std::optional<Description> Humans::describe(int id) const {
         return d;
     }
     d.rows.push_back({"Life left", clockText(h->lifeLeft)});
+    if (!male) d.rows.push_back({"Fruits eaten", std::to_string(h->fruitsEaten) + " / " + std::to_string(p_.female_max_fruits)});
     const Human* partner = find(h->partner);
     d.rows.push_back({"Partner", partner ? partner->firstName + " " + partner->familyName : "None"});
     d.rows.push_back({"Tired", isTired(*h) ? "Yes" : "No"});

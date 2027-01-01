@@ -18,12 +18,14 @@ libraries, nothing else on the computer, and it has no network. If it cannot be 
 
 ```mermaid
 flowchart TD
-    message["The player writes a message"] --> numbers{"A question about numbers?"}
+    message["The player writes a message"] --> numbers{"A question about numbers, or why a species dies or changes in number?"}
     numbers -- yes --> counted["The companion program counts in the log and answers at once, without the model"]
-    numbers -- no --> facts["The companion program calculates the facts from the log"]
+    numbers -- no --> clear{"Only a clear request, such as: too many goats?"}
+    clear -- yes --> usual
+    clear -- no --> facts["The companion program calculates the facts from the log, only about the species of the message"]
     facts --> model["The model answers in a fixed form: a text, and up to 2 changes of settings that it knows"]
     model --> way{"Does each change go the way the player wants?"}
-    way -- "no: it is dropped" --> usual["If nothing is left, the companion proposes a usual change"]
+    way -- "no: it is dropped" --> usual["The companion proposes a usual change: number of children, or length of life"]
     usual --> ask
     way -- yes --> check{"Is each change possible?"}
     check -- no --> said["The chat says why"]
@@ -35,6 +37,9 @@ flowchart TD
 - The model is Qwen3.5 2B (Apache 2.0 license), run by llama.cpp (MIT license) on the processor.
 - The list of the settings that it can change is in `src/companion/Changes.cpp`. A number can be divided
   or multiplied by 4 at most in one time.
+- The answer is immediate without the model, and takes about 10 to 30 seconds with it, more on a hot
+  computer or next to the game. After a "no", the next usual change is
+  proposed, then the model answers. If no male or no female is left, the companion says that no setting helps.
 - The companion only recognises clear requests, such as "too many goats" or "plus de lapins"
   (`src/companion/Words.cpp`). For the others, the model may still go the wrong way.
 - Only the program decides what "yes" means and writes the settings, never the model.
@@ -49,7 +54,12 @@ A `.jsonl` file has one JSON object per line. Times are in seconds since the sta
 - `start`: date and seed of the island.
 - `state`, every `assistant.log_seconds`: creatures `alive`, `trees`, ripe `fruits` out of
   `fruit_places`, `houses`, `ruins`, and the `births` and `deaths` since the line before, by species.
-  Each death has its cause.
+  Each death has its cause. `young` gives the young males and females of each species, which `alive`
+  counts together as children.
+- `last`: the last adult male or female of a species has died: `species`, `sex`, `cause`, and how many
+  `young` of this sex can still grow up. It can happen several times, because
+  fathers die after a birth and their sons grow up later. The game writes it in the chat the first time,
+  and when no young one is left.
 - `player`: a message of the player.
 - `settings`, `settings_error`: a change of the settings, or why it was refused.
 

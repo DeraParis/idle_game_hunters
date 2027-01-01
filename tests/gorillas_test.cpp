@@ -103,6 +103,7 @@ int main(int argc, char** argv) {
             if (b.isAlive() && !g->isAlive()) {
                 ++events["death: " + g->causeOfDeath];
                 if (g->causeOfDeath == "Died of hunger") check(b.isAdult() && b.hungerLeft <= dt * 1.5, "hunger only when it did not eat");
+                else if (g->causeOfDeath.starts_with("Died after eating")) check(g->sex == Sex::Female && b.isAdult() && g->fruitsEaten == rules.female_max_fruits, "only females die after their last fruit");
                 else if (g->sex == Sex::Male) ++fathers, check(b.state == State::Mating, "a father dies after mating");
             }
             if (g->isAdult() && !b.isAdult()) {
@@ -114,9 +115,11 @@ int main(int argc, char** argv) {
                 ++events[g->sex == Sex::Male ? "meals of males" : "meals of females"];
                 // The one who is fed may live its own step after the meal.
                 const double full = g->sex == Sex::Male ? rules.male_hunger_delay : rules.female_hunger_delay;
+                check(g->fruitsEaten == b.fruitsEaten + 1, "each meal is counted");
                 check(g->hungerLeft <= full && g->hungerLeft > full - dt * 1.5, "a meal resets hunger");
             }
             if (b.isAlive() && g->isAdult() && g->sex == Sex::Female) motherDeaths[id] = g->causeOfDeath == "Died after raising a son and a daughter";
+            if (g->isAlive() && g->isAdult() && g->sex == Sex::Female) check(g->fruitsEaten <= rules.female_max_fruits, "no fruit after the last one");
             // Not from a tree if her child has just brought her a fruit.
             const bool fedByChild = std::any_of(present.begin(), present.end(), [&](const auto& o) {
                 const auto child = childrenBringing.find(o.first);
@@ -141,8 +144,8 @@ int main(int argc, char** argv) {
         }
         for (const auto& [id, died] : motherDeaths) {
             const auto [son, daughter] = raised.count(id) ? raised[id] : std::pair{false, false};
-            const bool starved = present[id]->causeOfDeath == "Died of hunger";
-            check(starved || died == (son && daughter), "a mother dies when her son and daughter are adults, and only then");
+            const bool otherCause = !died && !present[id]->isAlive();
+            check(otherCause || died == (son && daughter), "a mother dies when her son and daughter are adults, and only then");
             if ((son || daughter) && present[id]->isAlive()) ++events["mothers that live on"];
         }
         check(ripe - left == meals, "each fruit taken is eaten or carried");

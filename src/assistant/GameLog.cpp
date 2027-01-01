@@ -42,39 +42,60 @@ void GameLog::note(const Simulation& simulation, const std::string& type, const 
 
 // Counts the births and the deaths since the last look.
 template <class Creatures>
-void GameLog::follow(const std::string& name, const Creatures& creatures) {
+void GameLog::follow(const std::string& name, const Creatures& creatures, double time, std::vector<std::string>& news) {
     std::set<int>& alive = alive_[name];
     std::set<int> now;
+    std::map<std::string, Count> sexes = {{"male", {}}, {"female", {}}};
+    std::map<std::string, std::string> causes;  // of the last death of an adult of each sex
     for (const auto& c : creatures) {
+        const std::string sex = c.sex == Sex::Male ? "male" : "female";
         if (c.isAlive()) {
             now.insert(c.id);
+            ++(c.isAdult() ? sexes[sex].adults : sexes[sex].young);
             if (started_ && !alive.count(c.id)) ++births_[name];
         } else if (alive.erase(c.id)) {
             ++deaths_[name][c.causeOfDeath];
+            if (c.isAdult()) causes[sex] = c.causeOfDeath;
         }
     }
     for (const int id : alive)
         if (!now.count(id)) ++deaths_[name]["Unknown"];  // the body has already disappeared
     alive = std::move(now);
+
+    for (const auto& [sex, count] : sexes) {
+        if (count.adults > 0 || sexes_[name][sex].adults == 0) continue;
+        const std::string one = name == "Humans" ? (sex == "male" ? "man" : "woman") : sex + " " + char(std::tolower(name[0])) + name.substr(1, name.size() - 2);
+        const std::string cause = causes.count(sex) ? causes[sex] : "Unknown";
+        const std::string text = "The last " + one + " died at " + clockText(time) + " (" + cause + "). " +
+                                 (count.young > 0 ? "Young " + sex + "s that can still grow up: " + std::to_string(count.young) + "." : "There is no young " + sex + " left either: " + name + " will disappear.");
+        file_ << Json{{"type", "last"}, {"time", std::round(time)}, {"species", name}, {"sex", sex}, {"cause", cause}, {"young", count.young}, {"text", text}}.dump() << std::endl;
+        // Fathers die after a birth, so this happens often: the player is told once, and when no young one is left.
+        if (told_.insert(name + sex).second || count.young == 0) news.push_back(text);
+    }
+    sexes_[name] = std::move(sexes);
 }
 
-void GameLog::update(const Simulation& simulation) {
+std::vector<std::string> GameLog::update(const Simulation& simulation) {
     const double time = simulation.census().time();
-    if (time < nextLook_) return;
+    std::vector<std::string> news;
+    if (time < nextLook_) return news;
     nextLook_ = time + 1;
-    follow("Gorillas", simulation.gorillas().gorillas());
-    follow("Humans", simulation.humans().humans());
-    follow("Goats", simulation.goats().animals());
-    follow("Rabbits", simulation.rabbits().animals());
+    follow("Gorillas", simulation.gorillas().gorillas(), time, news);
+    follow("Humans", simulation.humans().humans(), time, news);
+    follow("Goats", simulation.goats().animals(), time, news);
+    follow("Rabbits", simulation.rabbits().animals(), time, news);
     started_ = true;
-    if (time < nextState_) return;
+    if (time < nextState_) return news;
     nextState_ += seconds_;
     writeState(simulation);
+    return news;
 }
 
 void GameLog::writeState(const Simulation& simulation) {
     Json line = {{"type", "state"}, {"time", std::round(simulation.census().time())}};
     for (const auto& series : simulation.census().series()) line["alive"][series.name] = series.now;
+    for (const auto& [species, sexes] : sexes_)
+        for (const auto& [sex, count] : sexes) line["young"][species][sex] = count.young;
     int fruits = 0, places = 0, trees = 0, built = 0, ruins = 0;
     for (const Tree& tree : simulation.world().forest.trees()) {
         if (!tree.standing) continue;

@@ -1,4 +1,5 @@
 #pragma once
+#include <set>
 #include <string>
 #include <vector>
 
@@ -28,7 +29,9 @@ std::string howToChange(const std::string& message);
 // 1 if the change gives more of this species, -1 if fewer, 0 if it is not known.
 int effectOn(const std::string& species, const Change& change, const nlohmann::json& before);
 // A moderate change that gives more (1) or fewer (-1) of a species. No setting if none is possible.
-Change usualChange(const std::string& parameters, const std::string& species, int direction);
+// refused: what the player did not want, as written by nameOf().
+Change usualChange(const std::string& parameters, const std::string& species, int direction, const std::set<std::string>& refused = {});
+std::string nameOf(const Change& change);
 
 enum class Reply { Yes, No, Other };
 Reply understand(const std::string& message);  // of the player, to a proposal

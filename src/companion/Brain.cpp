@@ -1,6 +1,7 @@
 #include "companion/Brain.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include <llama.h>
@@ -59,6 +60,24 @@ void Brain::learn(const std::string& instructions, const std::filesystem::path& 
     learned_.resize(llama_state_seq_get_data(context, learned_.data(), learned_.size(), 0));
 }
 
+// The most probable token that the rules allow. To check all of them is slow, and the first one is
+// nearly always allowed: the others are only checked if it is not.
+int Brain::choose(llama_sampler& rules) const {
+    const float* scores = llama_get_logits_ith(context_.get(), -1);
+    const int count = llama_vocab_n_tokens(vocab_);
+    const int best = int(std::max_element(scores, scores + count) - scores);
+    llama_token_data first{best, scores[best], 0};
+    llama_token_data_array one{&first, 1, -1, false};
+    llama_sampler_apply(&rules, &one);
+    if (std::isfinite(first.logit)) return best;
+
+    std::vector<llama_token_data> all(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) all[size_t(i)] = {i, scores[i], 0};
+    llama_token_data_array list{all.data(), all.size(), -1, false};
+    llama_sampler_apply(&rules, &list);
+    return std::max_element(list.data, list.data + list.size, [](const auto& a, const auto& b) { return a.logit < b.logit; })->id;
+}
+
 std::string Brain::ask(const std::string& question, const std::string& grammar) {
     llama_context* context = context_.get();
     llama_memory_clear(llama_get_memory(context), true);
@@ -71,15 +90,13 @@ std::string Brain::ask(const std::string& question, const std::string& grammar) 
     if (learnedTokens_ + list.size() + size_t(kLongestAnswer) > size_t(kContext)) throw std::runtime_error("the question is too long");
     read(list);
 
-    const std::unique_ptr<llama_sampler, void (*)(llama_sampler*)> sampler(llama_sampler_chain_init(llama_sampler_chain_default_params()), llama_sampler_free);
-    llama_sampler* rules = llama_sampler_init_grammar(vocab_, grammar.c_str(), "root");
+    const std::unique_ptr<llama_sampler, void (*)(llama_sampler*)> rules(llama_sampler_init_grammar(vocab_, grammar.c_str(), "root"), llama_sampler_free);
     if (!rules) throw std::runtime_error("wrong grammar");
-    llama_sampler_chain_add(sampler.get(), rules);
-    llama_sampler_chain_add(sampler.get(), llama_sampler_init_greedy());
     std::string answer;
     for (int i = 0; i < kLongestAnswer; ++i) {
-        llama_token token = llama_sampler_sample(sampler.get(), context, -1);
+        const int token = choose(*rules);
         if (llama_vocab_is_eog(vocab_, token)) break;
+        llama_sampler_accept(rules.get(), token);
         char piece[128];
         const int length = llama_token_to_piece(vocab_, token, piece, sizeof piece, 0, false);
         if (length > 0) answer.append(piece, size_t(length));

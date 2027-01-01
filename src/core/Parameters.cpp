@@ -41,11 +41,11 @@ READ(CreatureParameters, updates_per_second, view_angle, view_distance, walk_spe
      stroll_speed, turn_speed, scan_speed, max_slope, shortest_path, memory_time,
      walked_radius, danger_radius)
 READ(GorillaParameters, initial_males, initial_females, min_children, max_children,
-     female_hunger_delay, male_hunger_delay, growth_time, hungry_male, hungry_female,
+     female_hunger_delay, male_hunger_delay, female_max_fruits, growth_time, hungry_male, hungry_female,
      child_meal_delay, mother_wants_fruit, child_range, attack_distance, give_up_distance, eat_time, pick_time,
      mating_time, body_time)
 READ(HumanParameters, initial_males, initial_females, min_children, max_children, few_humans, initial_life,
-     life_per_fruit, growth_time, hunt_gorillas, hunt_goats, hunt_rabbits,
+     life_per_fruit, female_max_fruits, growth_time, hunt_gorillas, hunt_goats, hunt_rabbits,
      alone_chance, fighter_chance, goat_alone_chance, rabbit_alone_chance,
      trees_per_house, trees_per_repair, ruin_delay, tired_after, rest_time, starving, healthy,
      satisfied, turn_back_life, desperate, run_speed, help_distance, avoid_distance,
@@ -143,6 +143,7 @@ static void validate(const Parameters& p) {
     require(p.creatures.memory_time > 0, "creatures.memory_time must be > 0");
     require(p.sight.opacity >= 0 && p.sight.opacity <= 1, "sight.opacity must be between 0 and 1");
     require(p.creatures.max_slope > 0 && p.creatures.max_slope < 89, "creatures.max_slope must be between 0 and 89");
+    require(p.gorillas.female_max_fruits >= 1 && p.humans.female_max_fruits >= 1, "female_max_fruits must be >= 1");
     require(p.gorillas.min_children >= 0 && p.gorillas.min_children <= p.gorillas.max_children,
             "gorillas: need 0 <= min_children <= max_children");
     require(p.gorillas.growth_time > 0, "gorillas.growth_time must be > 0");

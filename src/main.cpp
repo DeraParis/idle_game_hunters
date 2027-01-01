@@ -211,7 +211,8 @@ void run(int argc, char** argv) {
         for (Next& next : nexts)
             if (selected.species == next.species) next.last = selected.id;
         simulation->update(dt, camera.position(), camera.velocity());
-        if (log) log->update(*simulation);
+        if (log)
+            for (const std::string& news : log->update(*simulation)) chat.send("game", news);
 
         if (selected) {
             if (const auto position = selected.species->positionOf(selected.id)) {

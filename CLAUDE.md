@@ -1,7 +1,7 @@
 # Memory of the project
 
 For the next working session: read this instead of the whole code. `README.md` explains how the
-game works (diagrams, role of each file). Last update: 2026-12-31.
+game works (diagrams, role of each file). Last update: 2027-01-01.
 
 ## State
 
@@ -71,6 +71,11 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
 - **Mothers** (asked by the user, gorillas and humans): a mother dies in the step when her children
   become adults if there are a son and a daughter among those born together (`endMothers()`).
   Otherwise she lives on and can have others. If she also has younger children, they grow up alone.
+- **Last fruit** (asked by the user 2027-01-01): an adult female gorilla or a woman dies after eating
+  `female_max_fruits` (15) fruits. Goats and rabbits do not eat. My choices: gifts of a male or of a child
+  count, fruits eaten as a child do not, she finishes her meal first, her young children grow up alone.
+- **Last male or female** (asked by the user): `GameLog` writes a line `last` and the game tells it in the
+  chat when the last adult of a sex dies (first time, or no young one left: goat fathers would repeat it); `answerNumbers()` answers "when did the last man die?".
 - **Names of humans** (asked by the user): `Names` joins syllables, with its own random numbers. The
   children have the family name of their mother. The panel is 330 wide so that the longest one fits.
 - **Panel** (asked by the user): under the text at the top left, as high as its content; next to the text
@@ -108,9 +113,13 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
   the facts (`Story`), checks each change (`Changes::whyNot`), understands yes or no, and writes the file. It
   shows the meaning of each setting, because the words of the model may be wrong.
 - Two corrections without the model (asked by the user): `answerNumbers()` in `Story` answers "how many" and
-  "how are the ..." from the log; `wishesIn()` in `Words` finds clear requests (more or fewer of a species),
+  "how are the ...", and "why" about deaths and numbers (the model invented hunts), from the log; `wishesIn()` in `Words` finds clear requests (more or fewer of a species),
   and a change that `effectOn()` knows to go the other way is dropped. If nothing is left, `usualChange()`
   proposes one. When in doubt both leave the message to the model. A new species or setting: complete them.
+- **Speed of the answers** (asked by the user 2027-01-01): `isOnlyWishes()` sends a clear request to
+  `usualChange()` without the model (after a "no", the next usual change, then the model), or says that the species is lost; `tellStory()` only
+  tells the species of the question; `Brain::choose()` checks the grammar on the best word first (same words
+  as the full check, compared on 168). Without the game: 28 to 50 s before, 13 to 27 s now; clear requests 0 s.
 - The model has a recurrent part: its memory cannot be cut, so the state after the instructions is saved
   (`IA/cache`) and restored for each question. Changing the instructions means one minute of reading:
   run the companion with `--learn`, as the script does. Only the last exchange is given again:
@@ -120,7 +129,7 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
 
 | What | Time |
 | --- | --- |
-| AI: ready / answer / first reading of the instructions | 3 to 10 s / 15 to 30 s with the game / 35 to 60 s alone |
+| AI: ready / answer / first reading of the instructions | 3 to 10 s / 13 to 27 s without the game (2027-01-01), slower with it / 35 to 66 s alone |
 | AI: memory | 2.0 GB |
 | Whole game on a hot computer (2026-12-31): no AI / AI waiting / AI thinking | about 41 / 41 / 32 fps |
 | Usual frame, graphics chip | 4.5 to 7.2 ms, of 16.7 available at 60 fps |
@@ -145,7 +154,8 @@ Turning off antialiasing (`msaa_samples` 0) saves 1.5 ms; smaller shadow maps 0.
 - Balance after 90 min, since mothers of a son and a daughter die and siblings can be a couple
   (4 islands, 2026-12-30): 2 to 9 humans (7 to 32 before, on 6 islands), 12 to 19 gorillas. On two
   islands only 2 or 3 humans are left: they are close to dying out. Results change a lot from one
-  island to another. Measured with the hunt of the gorillas, now off by default. The user does not want it balanced again (2026-12-30): do not propose it.
+  island to another. Measured with the hunt of the gorillas, now off by default. Since the last fruit (2027-01-01), on 2 islands without
+  hunt the last woman died at 19 to 20 min, with no girl left. The user does not want it balanced again (2026-12-30): do not propose it.
   Goats: 30 to 80 after 60 min on 3 islands. Rabbits: 60 to 105 after 40 min on 3 islands.
   To change it:
   `humans.alone_chance`, `fighter_chance`, `life_per_fruit`, or the children of the gorillas.
