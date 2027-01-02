@@ -29,8 +29,9 @@ private:
     Vec2 center(int cell) const {
         return {(float(cell % size_) + 0.5f) * kSpacing - half_, (float(cell / size_) + 0.5f) * kSpacing - half_};
     }
+    bool isLineDry(Vec2 from, Vec2 to) const;  // the sea is never crossed, cliffs may be
     int next(int cell, int direction) const;
-    // region: 0 for any. onFoot: only within a few steps that can really be walked.
+    // region: 0 for any. onFoot: only within a few steps that can really be walked; otherwise over dry land only.
     std::optional<int> nearestCell(Vec2 point, int region, bool onFoot) const;
     void findRegions();
 

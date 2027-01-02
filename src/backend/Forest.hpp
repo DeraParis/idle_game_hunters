@@ -99,6 +99,10 @@ public:
     float distanceTo(const Tree& tree, Vec3 origin, Vec3 direction, float maxDistance) const;
 
 private:
+    bool isFertile(const TreeParameters& t, float seaLevel, const Terrain& terrain, float x, float z) const;
+    void plant(bool bearsFruit, const Parameters& p, const Terrain& terrain, float x, float z, Random& random);
+    void growOrchards(const Parameters& p, const Terrain& terrain, Random& random);
+    void growWoods(const Parameters& p, const Terrain& terrain);
     int bucket(float v) const {
         return std::clamp(int(std::floor((v + half_) / kBucketSize)), 0, bucketsPerSide_ - 1);
     }

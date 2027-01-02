@@ -15,9 +15,36 @@ static int failures = 0;
 
 int main(int argc, char** argv) {
     if (argc < 2) return std::puts("usage: trees_test parameters.json"), 2;
-    const Parameters p = loadParameters(argv[1]);
+    Parameters p = loadParameters(argv[1]);
+    if (argc > 2) p.terrain.seed = std::atoi(argv[2]);
     World world(p);
     Forest& forest = world.forest;
+
+    // The plain trees form woods, with open ground between them, and leave room to the fruit trees.
+    {
+        const auto plainNear = [&](Vec3 place, float reach) {
+            int count = 0;
+            forest.visitNear(place.x, place.z, reach, [&](const Tree& t) { count += !t.bearsFruit && length(flat(t.position) - flat(place)) < reach; });
+            return count;
+        };
+        double aroundTrees = 0, aroundPlaces = 0;
+        int plain = 0, places = 0, open = 0;
+        for (const Tree& tree : forest.trees()) {
+            if (tree.bearsFruit) CHECK(plainNear(tree.position, p.trees.fruit_tree_clearing * 0.999f) == 0);
+            else aroundTrees += plainNear(tree.position, 20) - 1, ++plain;
+        }
+        Random random(1);
+        while (places < 4000) {
+            const float half = p.terrain.size / 2, x = random.range(-half, half), z = random.range(-half, half), y = world.terrain.height(x, z);
+            if (y < p.trees.min_height_above_sea || y > p.trees.max_height_above_sea || world.terrain.slopeDegrees(x, z) > p.trees.max_slope_degrees || world.terrain.riverDistance(x, z) < p.trees.river_clearance) continue;
+            const int count = plainNear({x, y, z}, 20);
+            aroundPlaces += count, open += count == 0, ++places;
+        }
+        aroundTrees /= plain, aroundPlaces /= places;
+        std::printf("plain trees within 20 m: %.1f around a plain tree, %.1f around any place; %d %% of the places have none\n", aroundTrees, aroundPlaces, open * 100 / places);
+        CHECK(aroundTrees > 1.4 * aroundPlaces);
+        CHECK(open * 100 > 10 * places && open * 100 < 70 * places);
+    }
 
     // Each fruit lives and grows back in the given times; the capacity never changes.
     {

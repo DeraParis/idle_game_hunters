@@ -40,7 +40,8 @@
     "max_distance_from_center": 970.0
   },
   "terrain": {
-    "seed": 7,
+    "seed": "random",
+    "varied_shapes": true,
     "size": 1200.0,
     "cells_per_side": 1200,
     "island_radius": 439.0,
@@ -67,16 +68,19 @@
     "min_source_height": 22.0,
     "min_length": 90.0,
     "min_spacing": 28.0,
-    "source_half_width": 1.3,
-    "mouth_half_width": 4.5,
-    "depth": 1.4,
+    "spring_flow": 0.9,
+    "rain_flow": 0.6,
+    "roughness": 0.05,
+    "max_depth": 0.5,
+    "min_half_width": 1.2,
+    "max_half_width": 7.0,
     "bank_width": 4.0,
-    "bank_height": 0.6,
-    "flow_speed": 2.5
+    "bank_height": 0.5
   },
   "trees": {
     "plain_tree_count": 3467,
     "fruit_tree_count": 907,
+    "room_per_plain_tree": 72.0,
     "min_spacing": 4.2,
     "min_height_above_sea": 2.0,
     "max_height_above_sea": 34.0,
@@ -84,6 +88,14 @@
     "river_clearance": 2.5,
     "grove_noise_scale": 45.0,
     "grove_strength": 0.8,
+    "first_trees": 40,
+    "seed_distance": 7.0,
+    "far_seed_chance": 0.004,
+    "spacing_variation": 0.7,
+    "clearings": 70,
+    "clearing_radius_min": 9.0,
+    "clearing_radius_max": 30.0,
+    "fruit_tree_clearing": 6.0,
     "plain_tree": {
       "height_min": 6.0,
       "height_max": 11.0,
@@ -104,7 +116,7 @@
     "max_per_tree": 6,
     "life_seconds": 300.0,
     "regrow_seconds": 180.0,
-    "radius": 0.3,
+    "radius": 0.15,
     "colors": [
       [0.86, 0.10, 0.08],
       [0.98, 0.50, 0.06],
@@ -294,6 +306,23 @@
     "tree_distance": 120.0,
     "creature_distance": 40.0,
     "house_distance": 30.0
+  },
+  "graphics": {
+    "quality": "auto",
+    "terrain_distance": 260.0,
+    "tree_distance": 55.0,
+    "creature_distance": 45.0,
+    "house_distance": 90.0,
+    "fur_distance": 22.0,
+    "grass_distance": 130.0,
+    "grass_density": 170.0,
+    "grass_height": 0.34,
+    "wind": 0.5,
+    "stones": 32000,
+    "exposure": 1.0,
+    "bloom": 0.05,
+    "ambient_occlusion": 0.8,
+    "clouds": 0.5
   },
   "hud": {
     "show_fps": true,

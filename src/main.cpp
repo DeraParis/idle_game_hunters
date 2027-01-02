@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <future>
 #include <memory>
+#include <random>
 #include <stdexcept>
 
 #include "assistant/Chat.hpp"
@@ -17,6 +18,7 @@
 #include "frontend/ChatPanel.hpp"
 #include "frontend/Gl.hpp"
 #include "frontend/Graph.hpp"
+#include "frontend/GraphicsCard.hpp"
 #include "frontend/Hud.hpp"
 #include "frontend/Input.hpp"
 #include "frontend/Renderer.hpp"
@@ -24,8 +26,9 @@
 
 namespace {
 
-std::string hudText(const HudParameters& p, int fps, Simulation& simulation) {
-    std::string text;
+std::string hudText(const Parameters& parameters, int fps, Simulation& simulation) {
+    const HudParameters& p = parameters.hud;
+    std::string text = "Island " + std::to_string(parameters.terrain.seed) + "\n";
     if (p.show_fps) text += "FPS " + std::to_string(fps) + "\n";
     for (const auto& t : simulation.takeTimings()) {
         char line[80];
@@ -81,21 +84,32 @@ std::unique_ptr<Simulation> loadWorld(const Parameters& parameters, const Contro
 }
 
 void run(int argc, char** argv) {
-    std::string parametersPath, screenshotPath;
+    std::string parametersPath, screenshotPath, seed;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--parameters") && i + 1 < argc) parametersPath = argv[++i];
         else if (!std::strcmp(argv[i], "--screenshot") && i + 1 < argc) screenshotPath = argv[++i];
-        else throw std::runtime_error("usage: sdl_idle_game [--parameters FILE] [--screenshot FILE.bmp]");
+        else if (!std::strcmp(argv[i], "--seed") && i + 1 < argc) seed = argv[++i];
+        else throw std::runtime_error("usage: sdl_idle_game [--seed NUMBER_OR_WORD] [--parameters FILE] [--screenshot FILE.bmp]");
     }
 
-    const Sdl sdl;
     if (parametersPath.empty()) parametersPath = findFile("IA/parameters.json");
     LiveParameters liveParameters(parametersPath);
-    const Parameters parameters = loadParameters(parametersPath);
+    const Parameters parameters = [&] {
+        Parameters p = loadParameters(parametersPath);
+        if (!seed.empty()) p.terrain.seed = seedOf(seed);
+        if (p.terrain.seed == 0) p.terrain.seed = 1 + int(std::random_device{}() % 999999u);  // short enough to be noted
+        return p;
+    }();
+    const std::string& quality = parameters.graphics.quality;
+    if (quality != "auto" && quality != "high" && quality != "simple") throw std::runtime_error("graphics.quality must be auto, high or simple, not " + quality);
+    if (quality != "simple") preferDedicatedCard();
+    const Sdl sdl;
     const Controls controls(parameters.controls);
     const Window window(parameters.window);
-    SDL_Log("OpenGL %s on %s", reinterpret_cast<const char*>(gl::GetString(GL_VERSION)),
-            reinterpret_cast<const char*>(gl::GetString(GL_RENDERER)));
+    const auto name = [](GLenum what) { return std::string(reinterpret_cast<const char*>(gl::GetString(what))); };
+    const bool dedicated = isDedicatedCard(name(GL_VENDOR), name(GL_RENDERER)), high = quality == "auto" ? dedicated : quality == "high";
+    SDL_Log("OpenGL %s on %s: %s graphics card, %s quality", name(GL_VERSION).c_str(), name(GL_RENDERER).c_str(),
+            dedicated ? "dedicated" : "no dedicated", high ? "high" : "simple");
 
     const Painter painter(findFile(parameters.hud.font));
     Hud hud(parameters.hud);
@@ -103,7 +117,7 @@ void run(int argc, char** argv) {
     const std::unique_ptr<Simulation> simulation = loadWorld(parameters, controls, window, painter, hud);
     const World& world = simulation->world();
     Camera camera(parameters.camera, world);
-    Renderer renderer(parameters, world);
+    Renderer renderer(parameters, world, high);
 
     // At most one of them is selected.
     int selectedTree = -1, selectedHouse = -1;
@@ -144,7 +158,7 @@ void run(int argc, char** argv) {
         const float frameSeconds = float(now - previous) * 1e-9f;
         const float dt = std::min(frameSeconds, 0.1f);  // no leap after a freeze
         const bool measured = hud.countFrame(frameSeconds);
-        if (measured) hud.setText(hudText(parameters.hud, hud.fps(), *simulation));
+        if (measured) hud.setText(hudText(parameters, hud.fps(), *simulation));
         previous = now;
 
         // The mouse, in coordinates of the 3D view: -1 to 1, y up.
@@ -225,7 +239,10 @@ void run(int argc, char** argv) {
         if (selectedTree >= 0 && !world.forest.trees()[size_t(selectedTree)].standing) selectedTree = -1;
         if (clicked || jumped || measured) {
             std::optional<Panel> panel;
-            if (selectedTree >= 0) panel = treePanel(world.forest, world.forest.trees()[size_t(selectedTree)]);
+            if (selectedTree >= 0) {
+                panel = treePanel(world.forest, world.forest.trees()[size_t(selectedTree)]);
+                panel->slotColor = renderer.fruitColor(panel->slotColor);
+            }
             else if (selectedHouse >= 0) {
                 if (const auto house = simulation->humans().describeHouse(selectedHouse)) panel = textPanel(*house);
             } else if (selected)

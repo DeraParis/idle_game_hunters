@@ -54,7 +54,7 @@ A `.jsonl` file has one JSON object per line. Times are in seconds since the sta
 Once per minute, the game removes the lines older than `assistant.log_hours`, in game time. Only the
 first line stays. The answers then speak of "the last 180 min" and not of the start of the game.
 
-- `start`: date and seed of the island.
+- `start`: date and seed of the island (`terrain.seed` may be a number, a word or `"random"`; here it is always the number).
 - `state`, every `assistant.log_seconds`: creatures `alive`, `trees`, ripe `fruits` out of
   `fruit_places`, `houses`, `ruins`, and the `births` and `deaths` since the line before, by species.
   Each death has its cause. `young` gives the young males and females of each species, which `alive`

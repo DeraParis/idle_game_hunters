@@ -1,14 +1,8 @@
 #pragma once
 #include <vector>
 
-#include "core/Parameters.hpp"
-
-struct RiverPoint {
-    float x, z;
-    float waterLevel;
-    float halfWidth;
-};
-using River = std::vector<RiverPoint>;  // ordered from source to mouth
+#include "backend/Hydraulics.hpp"
+#include "backend/IslandPlan.hpp"
 
 // Island heightfield: a square grid centered on the origin, y up.
 class Terrain {
@@ -17,6 +11,7 @@ public:
 
     int verticesPerSide() const { return n_; }
     float size() const { return size_; }
+    float landRadius() const { return landRadius_; }  // no land further from the center
     const std::vector<float>& heights() const { return heights_; }
     const std::vector<River>& rivers() const { return rivers_; }
 
@@ -30,6 +25,8 @@ public:
     float slopeDegrees(float x, float z) const;
     // Distance from a river's water edge; <= 0 inside the river, large when far away.
     float riverDistance(float x, float z) const;
+    // Level of the nearest river; only has a meaning near one.
+    float riverLevel(float x, float z) const;
     float riverDistanceAt(int i, int j) const { return riverDistance_[index(i, j)]; }
 
     // Moves the sphere out of its deepest contact with the ground.
@@ -41,14 +38,16 @@ private:
     float at(int i, int j) const {
         return heights_[index(std::clamp(i, 0, n_ - 1), std::clamp(j, 0, n_ - 1))];
     }
-    void raiseIsland(const Parameters& p);
-    void traceRivers(const Parameters& p);
+    void raiseIsland(const IslandPlan& plan);
+    void sinkIslets(float seaDepth);
+    void traceRivers(const Parameters& p, int count);
+    void wind(River& river, float seaLevel, uint32_t seed) const;
     void carveRivers(const Parameters& p);
 
     int n_;
     float size_, cell_;
     std::vector<float> heights_;
     std::vector<float> riverDistance_, riverLevel_;
-    float seaLevel_;
+    float seaLevel_, landRadius_ = 0;
     std::vector<River> rivers_;
 };

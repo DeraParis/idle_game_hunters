@@ -13,6 +13,16 @@ grows and which one is about to disappear. Life goes on while the window is mini
 
 The numbers below are the default settings; all of them can be changed in `IA/parameters.json`.
 
+### Two qualities of image
+
+![The island, a glade and an orange tree, in high quality](assets/documentation/high_quality.jpg)
+
+The game looks for a dedicated graphics card when it starts. With one, it uses it and draws in high quality:
+fur, real leaves, oranges on the fruit trees, grass of every length, stones and gravel on the slopes, thick snow, clouds
+and soft shadows. The same gusts of wind move the grass, the leaves and the oranges.
+Without one, the image stays simple, as in the first picture. To choose yourself, set `graphics.quality` to
+`high` or `simple` instead of `auto`. The life of the island is the same in both.
+
 ### Follow a life
 
 ![A selected goat with its field of view, its panel, and the population graph](assets/documentation/interface.jpg)
@@ -42,6 +52,45 @@ so it only proposes: nothing changes before you answer "yes".
 Gorillas and humans live on the same fruits. Each fruit tree has 3 to 6 places. A fruit falls after
 5 minutes, and the next one needs 3 minutes to grow. Humans cut trees to build, and a cut tree never
 grows again: a long game slowly loses its forest.
+
+### The islands
+
+![Ten islands from ten seeds](assets/documentation/islands.png)
+
+Each game has a new island, made from a number: its seed. The seed is shown at the top left, and the same seed always gives the same
+island. To play on an island again, write its number in `terrain.seed`, or start the game with `--seed 1234`. A word also works:
+`--seed gorilla`. With `"random"`, each game has another one.
+
+`IslandPlan` draws a plan from the seed: the outline (a block with capes, a long or moon-shaped land, a star, lands joined by narrow
+necks, or anything), bays, and the mountains (ranges, groups, one great mountain or scattered ones), with more or fewer hills
+and rivers. A plan without enough room for the trees, the goats and the walkers is drawn again. Any piece
+of land that is not connected to the island sinks. `terrain.varied_shapes` `false`
+gives the round islands of the first versions.
+
+### The rivers
+
+![A wide and slow river that winds on flat ground, and a torrent](assets/documentation/rivers.jpg)
+
+The rain that falls on each place runs to the place below it: this gives the water of each river (`rain_flow`, and `spring_flow` at
+the source). Then `runRiver()` lets this water run down the slope, step by step, until its bed does not change any more:
+
+- The speed and the depth follow from the slope, the width and the stones of the bed (formula of Manning).
+- Too much water for the bed takes the banks away: the river becomes wider. Too little gathers in the middle.
+- Fast water wears the bed and the outside of the bends, slow water puts down what it carried.
+
+So a river is narrow, fast and white on the slopes, wide, slow and winding on flat ground. It is never deeper than `max_depth`
+(0.5 m), except in some falls, and its valley has gentle sides: the creatures wade through it, at half their speed.
+
+### The forests
+
+![Map of the island: pines in green, fruit trees in orange](assets/documentation/forest_map.png)
+
+The plain trees have spread like in nature, by a simulation of seed dispersal (`Forest::growWoods()`) done once at the start:
+`trees.first_trees` trees drop their seeds around them (`seed_distance`), those that find free ground become trees and drop
+seeds in turn. The woods grow from their edges, and a rare seed carried by the wind starts another wood
+(`far_seed_chance`). Old fires have left `clearings`, and each fruit tree keeps some free ground around it. More first
+trees give many small woods, fewer give some large forests. A small island has fewer plain trees (`room_per_plain_tree`), to keep
+its clearings.
 
 ### Gorillas
 
@@ -162,7 +211,7 @@ ruins, and the gorillas killed by the humans.
 
 Every setting is in `IA/parameters.json`, no rebuild needed. Most of the settings of the
 creatures change while the game runs; the others at the next start. See [IA/README.md](IA/README.md).
-Distances are in meters, colors are RGB from 0 to 1. Change `terrain.seed` for another island.
+Distances are in meters, colors are RGB from 0 to 1. `terrain.seed` chooses the island.
 A missing key or an impossible value stops the game with a message naming the problem.
 
 ## How it works
@@ -356,6 +405,9 @@ them: their paths go around it.
 smooth skin of triangles. `Bodies.cpp` describes each creature with it. Every body exists in two
 levels of detail, the lighter one beyond `detail.creature_distance`. The shader adds the fur.
 
+In high quality, the bodies have 4 to 5 times more triangles, and near the camera (`graphics.fur_distance`) the body
+is drawn 28 times more in thin layers with holes: these are the hairs.
+
 ### Fights
 
 ```mermaid
@@ -381,6 +433,15 @@ flowchart TD
     water --> panels["Panels, buttons and graph"]
 ```
 
+In high quality (`graphics` in the parameters), these steps change:
+
+- the creatures have real shadows, drawn at every frame around the camera;
+- `Plants` gives the trees their leaves, needles, bark and oranges, in the same volumes as the simple trees;
+- `Scenery` adds the grass, calculated by the graphics card from the heights of the ground, and the stones. They
+  are only to look at: nothing collides with them, so the large ones are where no creature can walk;
+- the shaders of `ShadersHigh` draw rock, earth and snow with the textures calculated by `Textures`;
+- `PostProcess` ends the image: darker corners, glow, and colors like on a photo.
+
 All objects of a kind are drawn in one call (instancing). Gorillas and humans think 20 times per
 second (`creatures.updates_per_second`) and are drawn between two positions, so they move smoothly
 at any frame rate.
@@ -393,7 +454,9 @@ at any frame rate.
   - `Math`: vectors, matrices, noise, random numbers
   - `Parameters`: reads `IA/parameters.json`
 - `backend/`: the world and its rules, without any display
-  - `Terrain`: heightfield, mountains, river carving, ground collider
+  - `IslandPlan`: what the seed decides: outline, mountains, hills
+  - `Hydraulics`: the water of a river makes its bed: width, depth and speed
+  - `Terrain`: heightfield, course and valley of the rivers, ground collider
   - `Forest`: trees, life of the fruits, tree colliders. `Forest::cut(id)` fells a tree.
   - `Paths`: where one can walk, and the shortest way on foot
   - `Territories`: the mountains where the goats live, the meadows of the rabbits
@@ -433,6 +496,9 @@ at any frame rate.
   - `Camera`: movement, zoom and view
   - `Sculpture`, `Bodies`: the shape of the creatures that walk
   - `Buildings`: the shape of the houses, unfinished, built or in ruins, in two levels of detail
+  - `GraphicsCard`: is there a dedicated graphics card?
+  - `Plants`, `Scenery`, `Textures`, `PostProcess`, `ShadersHigh`: only for the high quality, see above
+  - `Drawing`: small tools shared by what draws in 3D
   - `Renderer`, `Shaders`, `Gl`: OpenGL drawing, with less detail in the distance (`detail` in
     the parameters)
   - `Hud`: buttons, text and panel of what is selected

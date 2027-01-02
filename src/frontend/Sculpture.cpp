@@ -70,11 +70,11 @@ WalkerVertex Sculpture::vertex(Vec3 p, float detail) const {
 }
 
 void Sculpture::ball(Vec3 center, Vec3 radii, Vec3 color, Joint joint, float fur) {
-    constexpr int kRings = 8, kSides = 12;
+    const uint32_t kRings = fine_ ? 20 : 8, kSides = fine_ ? 32 : 12;
     const uint32_t first = uint32_t(details_.vertices.size());
-    for (int r = 0; r <= kRings; ++r)
-        for (int s = 0; s < kSides; ++s) {
-            const float a = float(r) * kPi / kRings, t = float(s) * 2 * kPi / kSides;
+    for (uint32_t r = 0; r <= kRings; ++r)
+        for (uint32_t s = 0; s < kSides; ++s) {
+            const float a = float(r) * kPi / float(kRings), t = float(s) * 2 * kPi / float(kSides);
             const Vec3 n{std::sin(a) * std::cos(t), std::cos(a), std::sin(a) * std::sin(t)};
             details_.vertices.push_back({center + Vec3{n.x * radii.x, n.y * radii.y, n.z * radii.z},
                                          normalize(Vec3{n.x / radii.x, n.y / radii.y, n.z / radii.z}), color, joint.swing, joint.y, joint.z, fur});
@@ -87,8 +87,8 @@ void Sculpture::ball(Vec3 center, Vec3 radii, Vec3 color, Joint joint, float fur
 }
 
 void Sculpture::tube(const std::vector<Vec3>& points, float fromRadius, float toRadius, Vec3 color, int ridges, Joint joint, float fur) {
-    constexpr int kSides = 10;
-    const int parts = int(points.size()) - 1, steps = std::max(parts * 5, ridges * 4);
+    const uint32_t kSides = fine_ ? 24 : 10;
+    const int parts = int(points.size()) - 1, steps = std::max(parts * (fine_ ? 12 : 5), ridges * (fine_ ? 10 : 4));
     // A smooth curve through the points.
     const auto at = [&](float t) {
         const float place = std::clamp(t, 0.0f, 1.0f) * float(parts);
@@ -105,8 +105,8 @@ void Sculpture::tube(const std::vector<Vec3>& points, float fromRadius, float to
         const Vec3 u = normalize(cross(axis, std::abs(axis.x) < 0.9f ? Vec3{1, 0, 0} : Vec3{0, 1, 0})), v = cross(axis, u);
         const float ridge = ridges ? 0.5f + 0.5f * std::cos(t * float(ridges) * 2 * kPi) : 0;
         const float radius = i == steps ? 0 : mix(fromRadius, toRadius, t) * (1 - 0.18f * ridge);
-        for (int s = 0; s < kSides; ++s) {
-            const float a = float(s) * 2 * kPi / kSides;
+        for (uint32_t s = 0; s < kSides; ++s) {
+            const float a = float(s) * 2 * kPi / float(kSides);
             const Vec3 n = u * std::cos(a) + v * std::sin(a);
             details_.vertices.push_back({center + n * radius, i == steps ? axis : n, color * (1 - 0.35f * ridge), joint.swing, joint.y, joint.z, fur});
         }
@@ -136,9 +136,18 @@ WalkerMesh Sculpture::mesh(float detail) const {
     const auto index = [&](int x, int y, int z) { return size_t(z) * size_t(ny) * size_t(nx) + size_t(y) * size_t(nx) + size_t(x); };
     const auto corner = [&](int x, int y, int z) { return low + Vec3{float(x), float(y), float(z)} * detail; };
     std::vector<float> field(size_t(nx) * size_t(ny) * size_t(nz));
-    parallelRows(nz, [&](int z) {
-        for (int y = 0; y < ny; ++y)
-            for (int x = 0; x < nx; ++x) field[index(x, y, z)] = distance(corner(x, y, z));
+    // Far from the skin only the side matters: one calculation is enough for a whole block.
+    constexpr int kBlock = 6;
+    const float near = 1.75f * detail * float(kBlock) + 0.03f;
+    parallelRows((nz + kBlock - 1) / kBlock, [&](int block) {
+        const int z0 = block * kBlock, z1 = std::min(z0 + kBlock, nz);
+        for (int y0 = 0; y0 < ny; y0 += kBlock)
+            for (int x0 = 0; x0 < nx; x0 += kBlock) {
+                const float middle = distance(corner(x0, y0, z0) + Vec3{1, 1, 1} * (detail * float(kBlock - 1) / 2));
+                for (int z = z0; z < z1; ++z)
+                    for (int y = y0; y < std::min(y0 + kBlock, ny); ++y)
+                        for (int x = x0; x < std::min(x0 + kBlock, nx); ++x) field[index(x, y, z)] = std::abs(middle) > near ? middle : distance(corner(x, y, z));
+            }
     });
 
     WalkerMesh out;

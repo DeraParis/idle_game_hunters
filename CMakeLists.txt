@@ -26,6 +26,8 @@ add_library(world STATIC
   src/backend/Territories.cpp
   src/backend/Paths.cpp
   src/backend/Simulation.cpp
+  src/backend/Hydraulics.cpp
+  src/backend/IslandPlan.cpp
   src/backend/Terrain.cpp
   src/backend/ViewField.cpp
   src/backend/World.cpp
@@ -40,7 +42,8 @@ add_library(world STATIC
   src/creatures/Humans.cpp
   src/creatures/Names.cpp
   src/creatures/Walkers.cpp
-  src/frontend/Camera.cpp)
+  src/frontend/Camera.cpp
+  src/frontend/GraphicsCard.cpp)
 target_include_directories(world PUBLIC src)
 target_include_directories(world SYSTEM PUBLIC third_party)
 target_link_libraries(world PUBLIC Threads::Threads)
@@ -61,8 +64,12 @@ add_executable(sdl_idle_game
   src/frontend/Hud.cpp
   src/frontend/Input.cpp
   src/frontend/Painter.cpp
+  src/frontend/Plants.cpp
+  src/frontend/PostProcess.cpp
   src/frontend/Renderer.cpp
+  src/frontend/Scenery.cpp
   src/frontend/Sculpture.cpp
+  src/frontend/Textures.cpp
   src/frontend/Window.cpp)
 target_link_libraries(sdl_idle_game PRIVATE world SDL3::SDL3 SDL3_ttf::SDL3_ttf)
 target_compile_options(sdl_idle_game PRIVATE -Wall -Wextra)
@@ -78,7 +85,7 @@ if(EXISTS ${ENGINE}/lib/libllama.a)
 endif()
 
 enable_testing()
-foreach(test assistant_test world_test birds_test goats_test gorillas_test humans_test rabbits_test simulation_test trees_test)
+foreach(test assistant_test world_test birds_test goats_test gorillas_test graphics_test humans_test island_test rabbits_test rivers_test simulation_test trees_test)
   add_executable(${test} tests/${test}.cpp)
   target_link_libraries(${test} PRIVATE world)
   add_test(NAME ${test} COMMAND ${test} ${CMAKE_SOURCE_DIR}/IA/parameters.json)

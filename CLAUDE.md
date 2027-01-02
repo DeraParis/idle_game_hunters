@@ -1,12 +1,13 @@
 # Memory of the project
 
 For the next working session: read this instead of the whole code. `README.md` explains how the
-game works (diagrams, role of each file). Last update: 2027-01-01.
+game works (diagrams, role of each file). Last update: 2027-01-02.
 
 ## State
 
 An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
 
+- A new island for each game, drawn from a seed (shape, mountains, rivers); the seed is shown at the top left.
 - Island with mountains, rivers, plain and fruit trees; colliders; ZQSD, R/F, A/E, mouse wheel.
 - Fruits: each tree has a fixed number of places (3 to 6); a fruit lives 5 min, the next one takes 3 min.
 - Birds in flocks of 5 to 15; they land, take off, flee; never above 2/3 of the mountains' height.
@@ -16,6 +17,7 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
   the bottom with a filter per species.
 - Selecting a creature locks the camera on it; only Z or S frees it.
 - The field of view of the selected gorilla or human is drawn on the ground (yellow: seen, red: hidden).
+- Two qualities of image: simple (as always) and high, chosen at the start if there is a dedicated graphics card.
 - All settings are in `IA/parameters.json`; most of those of the creatures are read again while the game runs.
 - Log of the game, chat panel on the right, and local AI that answers and proposes settings: see `IA/README.md`.
 
@@ -100,6 +102,35 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
   `Bodies.cpp`, two levels of detail. The ground was not simplified: it was not needed.
 - **Houses** (asked by the user: more triangles): `Buildings.cpp`, 70 000 to 127 000 triangles near
   the camera, 3 000 to 7 000 beyond `detail.house_distance` and in the shadows.
+- **High quality** (asked by the user 2027-01-02: with a graphics card, more triangles for creatures and trees, grass in the
+  wind, stones, snow, "like a modern video game"; without one, the display must stay as it was): `GraphicsCard` reads
+  the OpenGL names; a chip inside the processor counts as no card. Same `Renderer`, `high_` adds the rest; shaders get
+  `#define HIGH`. In high, colors stay linear until `PostProcess`. Settings in `graphics`, read at the start only.
+  After a change of a shared shader or of `Sculpture`, compare pictures with `graphics.quality` `simple` before and after.
+  My choices: grass and stones are not solid and unknown to the simulation; stones above 0.7 m only on slopes too steep to
+  walk; no grass under houses; grass bends around the 24 nearest creatures, or rabbits would be hidden.
+  Asked by the user the same day: fruits like oranges (all orange in high, `Renderer::fruitColor`, also in the panel; `fruits.colors`
+  only counts in simple), grass of random lengths, more grain on the slopes, leaves that move like the grass (`kWind`, same gusts).
+  My choice: oranges are drawn a little outside their real place, or the leaves would hide them.
+  Then (asked by the user): `graphics.wind` 0.5 instead of 1, and `fruits.radius` 0.15 instead of 0.3, in both qualities.
+  `Scenery::meadowAt` must follow the colors of `kTerrainHighFragment`, and the blades kept in `drawGrass` the rule of `kGrassVertex`.
+- **Woods** (asked by the user 2027-01-02: forests and clearings by a simulation, for the pines only): `Forest::growWoods()`, seed
+  dispersal with its own random numbers. `growOrchards()` is the old code, first, with the old numbers: the fruit trees must stay
+  exactly where they were (compared on seeds 4 and 7). `grove_*` now only counts for them. Same number of pines. My choices: 70 old
+  fires, 6 m free around a fruit tree, light and dense woods. `trees_test` checks that the pines are grouped.
+- **Islands from a seed** (asked by the user 2027-01-02: shape and mountains, "like on minecraft"): `IslandPlan` (5 outlines x 4 reliefs, chosen
+  once, then details drawn again until `measure()` is 1, at most 24 times). `terrain.seed`: number, word or `"random"` (default), 0 in
+  the struct, replaced in `main.cpp`; the tests with `"random"` use the island 0. `varied_shapes` `false` = exactly the old islands
+  (compared on seeds 4 and 7, before the new rivers). My choices: at least 5 mountains apart, or the goats die out; fewer pines on a small island
+  (`room_per_plain_tree`), or the clearings vanish; 907 fruit trees always; the start of the camera, over the sea, moves near the coast.
+  One island only (asked by the user the same day): `Terrain::sinkIslets()` sinks what is not joined by solid ground.
+  `island_test` checks many seeds. Thin coasts showed two old errors, corrected: ways on foot and steps never cross the sea.
+- **Rivers** (asked by the user 2027-01-02: fast on slopes, slow when wide, width from a simple fluid simulation with erosion, not deep,
+  creatures can cross): `Hydraulics.cpp`, 400 steps at the start: Manning, banks, bed. Measured on 8 islands: flat 12 m wide at 0.5 m/s, steep 3 m at
+  2.8 m/s. My choices: valleys with sloping sides (`kValley`), or 11 % of the places were closed by steep banks (2 % now, only falls);
+  winding on flat ground; the bed is painted in the water shader, real transparency counts twice where a bend covers itself. The pattern of the water slides for
+  1.5 s then fades into the next one (`flowOf`), because the speed changes along the river. `rivers_test` checks the rules.
+  The old islands (`varied_shapes` `false`) also have the new rivers: same outline and mountains, but some fruit trees moved.
 - **Graph** (asked by the user): only the last `graph.window_minutes` (30), then it rolls; `Census`
   forgets the rest. Curves closer than `point_distance` to the pointer get a label.
 - Gorillas have 1 to 3 children: both limits were raised so that they do not die out.
@@ -146,11 +177,22 @@ An idle game in C++20, SDL3 and OpenGL 3.3. Everything asked for so far is done:
 | Simulation, 200 humans, 100 gorillas, 40 flocks | 2.4 ms per step (not measured since the memory of the ground) |
 | Search of female gorillas, before and after the memory | 40 then 86 m2 discovered per meter; 19 then 3 % of returns to an old place |
 
+High quality on the computer with an NVIDIA RTX 5060 (2027-01-02, 1920x1080, waiting for the card at each frame): 4.2 ms for the
+whole island, 5.1 in a meadow, 5 to 5.9 next to a gorilla (before the oranges and the new leaves); then 3.8 next to
+orange trees, 4.6 on a slope, 7.1 in a forest, rarely up to 12. With the woods grown by seeds: 6.0 whole island, 7.1 in the densest wood. Simple on the same card: 0.75 ms. The
+start takes about 3 s more (not measured precisely). Bodies: 118 000 to 191 000 triangles near, 37 000 to 48 000 beyond 45 m.
+
 If there are many more trees one day, `Renderer::drawForest` is the first thing to improve: it
 goes through all the trees every frame. After that, the shader of the ground.
 Turning off antialiasing (`msaa_samples` 0) saves 1.5 ms; smaller shadow maps 0.5 ms.
 
 ## Known points
+
+- On some seeds (also old islands, 3 of 24) `simulation_test` finds a few more jumps or a farther camera than it allows when turning
+  around a gorilla next to a cliff. On steep islands a couple may be apart for some seconds (seed 64: a way around a cliff).
+- Of 216 life checks on islands 1 to 48 (20 min each, 2027-01-02), 3 found a glitch of at most 2 s: a goat in a trunk for one step
+  (seed 13), a male gorilla slow to go to a female (24), a rabbit stuck (21). Not studied. With the new rivers, on islands 1 to 24: a
+  rabbit behind a tree at the limit of its range, stuck for 54 s (island 6).
 
 - On a hot computer, the game alone falls to 23 to 30 fps between 45 and 75 s, with freezes of 0.2 s (2026-12-31,
   seed 7). Perhaps the goats and the rabbits: their steps are the slowest at that time (27 ms alone). Not studied.
@@ -166,13 +208,16 @@ Turning off antialiasing (`msaa_samples` 0) saves 1.5 ms; smaller shadow maps 0.
   slowly loses its forest.
 - Very rarely, a gorilla moves further in one step than its speed allows (twice in 10 simulated
   hours). Cause unknown.
+- High quality: never run on another card than the RTX 5060 (only compiled with Mesa, drawn by the processor), nor on a laptop with two
+  chips (`preferDedicatedCard`). Creatures walk through the small stones.
 - A hill or a tree may hide the followed creature for a moment.
 - Minimising then restoring the window was not checked by hand: GNOME does not let a program do it.
 
 ## Working on it
 
     cmake -S . -B build && cmake --build build
-    ctest --test-dir build -j4                      # about 100 s
+    ctest --test-dir build -j4                      # about 100 s (13 s with -j6 on the computer with the RTX 5060)
+    build/sdl_idle_game --seed gorilla                 # number, word or random
     build/humans_test IA/parameters.json 4 60 all      # seed, minutes, hunted: gorillas (default), all, none
     build/sdl_idle_game --parameters FILE           # another settings file
     # the folder of FILE then receives the log and the chat

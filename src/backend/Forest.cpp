@@ -173,51 +173,12 @@ void growFruitTree(Tree& tree, const Parameters& p, Random& random) {
 Forest::Forest(const Parameters& p, const Terrain& terrain)
     : fruitLife_(p.fruits.life_seconds), fruitRegrow_(p.fruits.regrow_seconds), fruitRadius_(p.fruits.radius),
       random_(uint64_t(p.terrain.seed) * 1000u + 4) {
-    const auto& t = p.trees;
     Random random(uint64_t(p.terrain.seed) * 1000u + 3);
-    const float half = half_ = terrain.size() / 2;
+    half_ = terrain.size() / 2;
     bucketsPerSide_ = int(std::ceil(terrain.size() / kBucketSize));
     buckets_.resize(size_t(bucketsPerSide_) * size_t(bucketsPerSide_));
-    const uint32_t groveSeed = uint32_t(p.terrain.seed) * 1000u + 40;
-
-    const auto plant = [&](bool bearsFruit, int count) {
-        // Bounded, so that asking for more trees than the island can hold still terminates.
-        for (int attempt = 0, planted = 0; planted < count && attempt < count * 200; ++attempt) {
-            const float x = random.range(-half, half), z = random.range(-half, half);
-            const float y = terrain.height(x, z), altitude = y - p.terrain.sea_level;
-            if (altitude < t.min_height_above_sea || altitude > t.max_height_above_sea) continue;
-            if (terrain.riverDistance(x, z) < t.river_clearance) continue;
-            if (terrain.slopeDegrees(x, z) > t.max_slope_degrees) continue;
-            // The two kinds of tree prefer different areas, which forms woods and orchards.
-            const float grove = fbm(x / t.grove_noise_scale, z / t.grove_noise_scale, groveSeed, 3);
-            const float affinity = smoothstep(-0.25f, 0.25f, bearsFruit ? -grove : grove);
-            if (random.uniform() > mix(1, affinity, t.grove_strength)) continue;
-            bool crowded = false;
-            visitNear(x, z, t.min_spacing, [&](const Tree& o) {
-                crowded = crowded || std::hypot(o.position.x - x, o.position.z - z) < t.min_spacing;
-            });
-            if (crowded) continue;
-
-            Tree tree{};
-            tree.id = int(trees_.size());
-            tree.bearsFruit = bearsFruit;
-            tree.position = {x, y, z};
-            tree.standing = true;
-            (bearsFruit ? growFruitTree : growPlainTree)(tree, p, random);
-            tree.top = y;
-            for (const TreePart& part : tree.parts) {
-                const float offset = std::hypot(part.position.x - x, part.position.z - z);
-                tree.boundingRadius = std::max(tree.boundingRadius, offset + part.scale.x);
-                tree.top = std::max(tree.top, part.position.y + part.scale.y);
-            }
-            largestRadius_ = std::max(largestRadius_, tree.boundingRadius);
-            buckets_[size_t(bucket(z)) * size_t(bucketsPerSide_) + size_t(bucket(x))].push_back(tree.id);
-            trees_.push_back(std::move(tree));
-            ++planted;
-        }
-    };
-    plant(true, t.fruit_tree_count);
-    plant(false, t.plain_tree_count);
+    growOrchards(p, terrain, random);
+    growWoods(p, terrain);
 
     // Fruits start at any age, otherwise they would all fall together.
     for (Tree& tree : trees_)
@@ -225,6 +186,110 @@ Forest::Forest(const Parameters& p, const Terrain& terrain)
             tree.fruits[f].changeTime = random.range(0, fruitLife_);
             fruitEvents_.push({tree.fruits[f].changeTime, tree.id, int(f)});
         }
+}
+
+bool Forest::isFertile(const TreeParameters& t, float seaLevel, const Terrain& terrain, float x, float z) const {
+    const float altitude = terrain.height(x, z) - seaLevel;
+    return altitude >= t.min_height_above_sea && altitude <= t.max_height_above_sea && terrain.riverDistance(x, z) >= t.river_clearance &&
+           terrain.slopeDegrees(x, z) <= t.max_slope_degrees;
+}
+
+void Forest::plant(bool bearsFruit, const Parameters& p, const Terrain& terrain, float x, float z, Random& random) {
+    const float y = terrain.height(x, z);
+    Tree tree{};
+    tree.id = int(trees_.size());
+    tree.bearsFruit = bearsFruit;
+    tree.position = {x, y, z};
+    tree.standing = true;
+    (bearsFruit ? growFruitTree : growPlainTree)(tree, p, random);
+    tree.top = y;
+    for (const TreePart& part : tree.parts) {
+        const float offset = std::hypot(part.position.x - x, part.position.z - z);
+        tree.boundingRadius = std::max(tree.boundingRadius, offset + part.scale.x);
+        tree.top = std::max(tree.top, part.position.y + part.scale.y);
+    }
+    largestRadius_ = std::max(largestRadius_, tree.boundingRadius);
+    buckets_[size_t(bucket(z)) * size_t(bucketsPerSide_) + size_t(bucket(x))].push_back(tree.id);
+    trees_.push_back(std::move(tree));
+}
+
+// The fruit trees: everywhere, but more of them in some areas.
+void Forest::growOrchards(const Parameters& p, const Terrain& terrain, Random& random) {
+    const auto& t = p.trees;
+    const uint32_t groveSeed = uint32_t(p.terrain.seed) * 1000u + 40;
+    // Bounded, so that asking for more trees than the island can hold still terminates.
+    for (int attempt = 0, planted = 0; planted < t.fruit_tree_count && attempt < t.fruit_tree_count * 200; ++attempt) {
+        const float x = random.range(-half_, half_), z = random.range(-half_, half_);
+        if (!isFertile(t, p.terrain.sea_level, terrain, x, z)) continue;
+        const float grove = fbm(x / t.grove_noise_scale, z / t.grove_noise_scale, groveSeed, 3);
+        if (random.uniform() > mix(1, smoothstep(-0.25f, 0.25f, -grove), t.grove_strength)) continue;
+        bool crowded = false;
+        visitNear(x, z, t.min_spacing, [&](const Tree& o) {
+            crowded = crowded || std::hypot(o.position.x - x, o.position.z - z) < t.min_spacing;
+        });
+        if (crowded) continue;
+        plant(true, p, terrain, x, z, random);
+        ++planted;
+    }
+}
+
+// The plain trees spread like in nature (a model of seed dispersal): a few first trees drop seeds
+// around them, those that find free ground become trees and drop seeds in turn. The woods grow from
+// their edges, the oldest ones are the largest, and open ground remains between them. Old fires
+// have left clearings inside.
+void Forest::growWoods(const Parameters& p, const Terrain& terrain) {
+    const auto& t = p.trees;
+    const uint32_t seed = uint32_t(p.terrain.seed) * 1000u;
+    Random random(uint64_t(p.terrain.seed) * 1000u + 5);  // its own numbers: the fruit trees do not depend on it
+
+    struct Fire { float x, z, radius; };
+    std::vector<Fire> fires;
+    for (int i = 0; i < t.clearings; ++i) {
+        const float u = random.uniform();  // mostly small ones
+        fires.push_back({random.range(-half_, half_) * 0.75f, random.range(-half_, half_) * 0.75f, mix(t.clearing_radius_min, t.clearing_radius_max, u * u)});
+    }
+    const auto isBurnt = [&](float x, float z) {
+        const float edge = 1 + 0.45f * fbm(x / 14, z / 14, seed + 51, 3);  // never a perfect circle
+        return std::any_of(fires.begin(), fires.end(), [&](const Fire& f) { return std::hypot(x - f.x, z - f.z) < f.radius * edge; });
+    };
+    const auto isFree = [&](float x, float z) {
+        const float density = 0.5f + fbm(x / 60, z / 60, seed + 50, 3);
+        const float spacing = t.min_spacing * (1 + t.spacing_variation * std::clamp(density, 0.0f, 1.0f) * random.uniform());
+        bool free = true;
+        visitNear(x, z, std::max(spacing, t.fruit_tree_clearing), [&](const Tree& o) {
+            const float needed = o.bearsFruit ? std::max(t.min_spacing, t.fruit_tree_clearing) : spacing;
+            free = free && std::hypot(o.position.x - x, o.position.z - z) >= needed;
+        });
+        return free;
+    };
+
+    // On a small island, fewer trees: there must be open ground between the woods.
+    constexpr float kStep = 5;
+    int room = 0;
+    for (float z = -half_; z < half_; z += kStep)
+        for (float x = -half_; x < half_; x += kStep) {
+            if (!isFertile(t, p.terrain.sea_level, terrain, x, z)) continue;
+            bool free = true;
+            visitNear(x, z, t.fruit_tree_clearing, [&](const Tree& o) { free = free && std::hypot(o.position.x - x, o.position.z - z) >= t.fruit_tree_clearing; });
+            room += free;
+        }
+    const int wanted = t.room_per_plain_tree > 0 ? int(std::min(float(t.plain_tree_count), float(room) * kStep * kStep / t.room_per_plain_tree)) : t.plain_tree_count;
+
+    const size_t first = trees_.size();
+    int planted = 0;
+    for (int attempt = 0; planted < wanted && attempt < wanted * 400; ++attempt) {
+        float x = random.range(-half_, half_), z = random.range(-half_, half_);
+        if (planted >= t.first_trees && random.uniform() >= t.far_seed_chance) {
+            const Vec3 parent = trees_[first + size_t(random.next() % uint64_t(planted))].position;
+            // Most seeds fall near the tree, some roll or fly farther.
+            const float angle = random.range(0, 2 * kPi), distance = -t.seed_distance * std::log(1 - random.uniform());
+            x = parent.x + std::cos(angle) * distance, z = parent.z + std::sin(angle) * distance;
+            if (std::max(std::abs(x), std::abs(z)) >= half_) continue;
+        }
+        if (!isFertile(t, p.terrain.sea_level, terrain, x, z) || isBurnt(x, z) || !isFree(x, z)) continue;
+        plant(false, p, terrain, x, z, random);
+        ++planted;
+    }
 }
 
 void Forest::update(double dt) {

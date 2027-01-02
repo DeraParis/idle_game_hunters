@@ -22,18 +22,19 @@ READ(ControlParameters, forward, backward, left, right, rise, fall, turn_left, t
 READ(CameraParameters, start_position, start_yaw_degrees, pitch_degrees, field_of_view_degrees,
      near_plane, far_plane, move_speed, vertical_speed, turn_speed_degrees, smoothing,
      collision_radius, jump_distance, zoom_fraction, zoom_min_step, zoom_max_step, zoom_closest, max_altitude, max_distance_from_center)
-READ(TerrainParameters, seed, size, cells_per_side, island_radius, coast_irregularity,
+READ(TerrainParameters, seed, varied_shapes, size, cells_per_side, island_radius, coast_irregularity,
      coast_noise_scale, shore_width, sea_level, sea_depth, plains_height, hill_height, hill_noise_scale)
 READ(MountainParameters, count, height, height_variation, radius, spread, ridge_noise_scale,
      ridge_strength)
-READ(RiverParameters, count, min_source_height, min_length, min_spacing, source_half_width,
-     mouth_half_width, depth, bank_width, bank_height, flow_speed)
+READ(RiverParameters, count, min_source_height, min_length, min_spacing, spring_flow, rain_flow, roughness,
+     max_depth, min_half_width, max_half_width, bank_width, bank_height)
 READ(PlainTreeParameters, height_min, height_max, foliage_radius_ratio, trunk_radius_ratio,
      foliage_layers)
 READ(FruitTreeParameters, trunk_height_min, trunk_height_max, trunk_radius, crown_radius_min,
      crown_radius_max)
-READ(TreeParameters, plain_tree_count, fruit_tree_count, min_spacing, min_height_above_sea,
+READ(TreeParameters, plain_tree_count, fruit_tree_count, room_per_plain_tree, min_spacing, min_height_above_sea,
      max_height_above_sea, max_slope_degrees, river_clearance, grove_noise_scale, grove_strength,
+     first_trees, seed_distance, far_seed_chance, spacing_variation, clearings, clearing_radius_min, clearing_radius_max, fruit_tree_clearing,
      plain_tree, fruit_tree)
 READ(FruitParameters, min_per_tree, max_per_tree, life_seconds, regrow_seconds, radius, colors)
 READ(SimulationParameters, decisions_per_second, far_distance, far_updates_per_second)
@@ -69,6 +70,8 @@ READ(LightingParameters, sun_direction, sun_color, sun_intensity, ambient_intens
      shadow_map_size, sharp_shadow_distance, shadow_strength, fog_density)
 READ(SightParameters, seen_color, hidden_color, opacity)
 READ(DetailParameters, terrain_distance, tree_distance, creature_distance, house_distance)
+READ(GraphicsParameters, quality, terrain_distance, tree_distance, creature_distance, house_distance, fur_distance, grass_distance,
+     grass_density, grass_height, wind, stones, exposure, bloom, ambient_occlusion, clouds)
 READ(HudParameters, show_fps, show_timings, font, fps_update_seconds, text_size, title_size, margin,
      panel_width, panel_opacity, button_opacity, panel_color, text_color)
 READ(AssistantParameters, run_ai, ai_threads, log_seconds, log_hours, old_logs, chat_width, player_color, ai_color)
@@ -78,8 +81,22 @@ READ(ColorParameters, sky_top, sky_horizon, sand, grass, dry_grass, rock, snow, 
      foliage_variation)
 READ(Parameters, window, controls, camera, terrain, mountains, rivers, trees, fruits, simulation,
      creatures, gorillas, humans, goats, rabbits, birds, lighting,
-     sight, detail, hud, assistant, graph, colors)
+     sight, detail, graphics, hud, assistant, graph, colors)
 #undef READ
+
+constexpr int kMaxSeed = 999999999;
+
+int seedOf(const std::string& text) {
+    if (text == "random") return 0;
+    if (text.empty()) throw std::runtime_error("the seed is empty");
+    if (text.find_first_not_of("0123456789") == std::string::npos) {
+        if (text.size() > 9) throw std::runtime_error("the seed must have at most 9 digits");
+        return std::stoi(text);
+    }
+    uint64_t number = 14695981039346656037ull;  // FNV-1a
+    for (const char c : text) number = (number ^ uint8_t(c)) * 1099511628211ull;
+    return 1 + int(number % uint64_t(kMaxSeed));
+}
 
 // Nothing in these sections has a meaning under 0, and a huge number would freeze the game.
 static void checkNumbers(const nlohmann::json& j, const std::string& path) {
@@ -97,6 +114,7 @@ static void validate(const Parameters& p) {
     require(p.window.width > 0 && p.window.height > 0, "window: width and height must be > 0");
     require(p.terrain.cells_per_side >= 16 && p.terrain.cells_per_side <= 4096,
             "terrain.cells_per_side must be between 16 and 4096");
+    require(p.terrain.seed >= 0 && p.terrain.seed <= kMaxSeed, "terrain.seed must be between 0 and 999999999, \"random\" or a word");
     require(p.terrain.size > 0 && p.terrain.island_radius > 0, "terrain: size and island_radius must be > 0");
     require(p.terrain.coast_noise_scale > 0 && p.terrain.hill_noise_scale > 0 &&
                 p.mountains.ridge_noise_scale > 0 && p.trees.grove_noise_scale > 0,
@@ -116,8 +134,14 @@ static void validate(const Parameters& p) {
     require(p.graph.height > 0 && p.graph.text_size > 0 && p.graph.sample_seconds > 0 && p.graph.window_minutes >= 1 && p.graph.point_distance >= 0,
             "graph: height, text_size and sample_seconds must be > 0, window_minutes >= 1 and point_distance >= 0");
     require(p.mountains.radius > 0, "mountains.radius must be > 0");
-    require(p.rivers.source_half_width > 0 && p.rivers.mouth_half_width > 0 && p.rivers.bank_width > 0,
-            "rivers: widths must be > 0");
+    require(p.rivers.spring_flow > 0 && p.rivers.rain_flow >= 0 && p.rivers.roughness > 0 && p.rivers.max_depth >= 0.25f,
+            "rivers: spring_flow and roughness must be > 0, rain_flow >= 0 and max_depth >= 0.25");
+    require(p.rivers.min_half_width > 0 && p.rivers.max_half_width >= p.rivers.min_half_width && p.rivers.bank_width > 0,
+            "rivers: need 0 < min_half_width <= max_half_width, and bank_width > 0");
+    require(p.trees.room_per_plain_tree >= 0, "trees.room_per_plain_tree must be >= 0");
+    require(p.trees.first_trees >= 1 && p.trees.seed_distance > 0 && p.trees.far_seed_chance >= 0 && p.trees.spacing_variation >= 0 && p.trees.clearings >= 0 &&
+                p.trees.clearing_radius_min >= 0 && p.trees.clearing_radius_min <= p.trees.clearing_radius_max && p.trees.fruit_tree_clearing >= 0,
+            "trees: need first_trees >= 1, seed_distance > 0, clearing_radius_min <= clearing_radius_max, and no negative number");
     require(p.trees.plain_tree.foliage_layers >= 1, "trees.plain_tree.foliage_layers must be >= 1");
     require(p.fruits.min_per_tree >= 0 && p.fruits.min_per_tree <= p.fruits.max_per_tree,
             "fruits: need 0 <= min_per_tree <= max_per_tree");
@@ -185,7 +209,8 @@ static void validate(const Parameters& p) {
 }
 
 Parameters parseParameters(const std::string& text) {
-    const auto json = nlohmann::json::parse(text);
+    auto json = nlohmann::json::parse(text);
+    if (const nlohmann::json::json_pointer seed("/terrain/seed"); json.contains(seed) && json[seed].is_string()) json[seed] = seedOf(json[seed].get<std::string>());
     for (const char* section : {"fruits", "simulation", "creatures", "gorillas", "humans", "goats", "rabbits", "birds"})
         if (json.contains(section)) checkNumbers(json[section], section);
     const auto p = json.get<Parameters>();

@@ -17,7 +17,8 @@ static int failures = 0;
 
 int main(int argc, char** argv) {
     if (argc < 2) return std::puts("usage: simulation_test parameters.json"), 2;
-    const Parameters p = loadParameters(argv[1]);
+    Parameters p = loadParameters(argv[1]);
+    if (argc > 2) p.terrain.seed = std::atoi(argv[2]);
 
     // The grid finds exactly the same creatures as a search through all of them.
     {
@@ -205,7 +206,7 @@ int main(int argc, char** argv) {
             hidden += dot(normalize(to), camera.viewDirection()) < 0.9f;
         }
         std::printf("%d jumps, creature out of the middle of the view after %d\n", jumps, hidden);
-        CHECK(int(places.size()) >= groups - 2);
+        CHECK(int(places.size()) * 10 >= groups * 9);  // births during the tour move the others in the list
         CHECK(hidden * 20 <= jumps);
         const auto& series = simulation.census().series();
         CHECK(series.size() == 13 && series[3].species == "Birds");

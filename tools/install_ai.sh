@@ -13,7 +13,7 @@ command -v bwrap >/dev/null || { echo "bwrap is missing: without it, the AI woul
 mkdir -p "$engine"
 
 if [ ! -f "$engine/model.gguf" ]; then
-    curl -L --fail -C - -o "$engine/model.gguf.part" "$model_url"
+    curl -L --fail --retry 8 --retry-delay 3 --retry-all-errors -C - -o "$engine/model.gguf.part" "$model_url"
     echo "$model_sum  $engine/model.gguf.part" | sha256sum -c -
     mv "$engine/model.gguf.part" "$engine/model.gguf"
 fi
@@ -21,7 +21,7 @@ fi
 if [ ! -f "$engine/lib/libllama.a" ]; then
     work="$(mktemp -d)"
     trap 'rm -rf "$work"' EXIT
-    curl -L --fail -o "$work/llama.tar.gz" "https://github.com/ggml-org/llama.cpp/archive/refs/tags/v$llama_version.tar.gz"
+    curl -L --fail --retry 8 --retry-delay 3 --retry-all-errors -o "$work/llama.tar.gz" "https://github.com/ggml-org/llama.cpp/archive/refs/tags/v$llama_version.tar.gz"
     echo "$llama_sum  $work/llama.tar.gz" | sha256sum -c -
     tar xzf "$work/llama.tar.gz" -C "$work"
     cmake -S "$work/llama.cpp-$llama_version" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \

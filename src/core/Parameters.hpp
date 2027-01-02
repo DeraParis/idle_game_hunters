@@ -31,7 +31,8 @@ struct CameraParameters {
 };
 
 struct TerrainParameters {
-    int seed;
+    int seed;            // 0: a new one for each game. In the file: a number, "random" or any word
+    bool varied_shapes;  // false: always a disc with mountains everywhere
     float size;
     int cells_per_side;
     float island_radius, coast_irregularity, coast_noise_scale, shore_width;
@@ -46,7 +47,12 @@ struct MountainParameters {
 struct RiverParameters {
     int count;
     float min_source_height, min_length, min_spacing;
-    float source_half_width, mouth_half_width, depth, bank_width, bank_height, flow_speed;
+    // The rest of a river comes from the water that runs in it, see Hydraulics.
+    float spring_flow;  // at the source, cubic meters per second
+    float rain_flow;    // added by each hectare that sends its rain to the river
+    float roughness;    // of the bed (Manning): more stones, slower and wider water
+    float max_depth;    // creatures wade: no deep water
+    float min_half_width, max_half_width, bank_width, bank_height;
 };
 
 struct PlainTreeParameters {
@@ -59,9 +65,18 @@ struct FruitTreeParameters {
 };
 
 struct TreeParameters {
-    int plain_tree_count, fruit_tree_count;
+    int plain_tree_count, fruit_tree_count;  // fewer plain trees if the island is too small...
+    float room_per_plain_tree;               // ...to give this to each: fertile ground, away from fruit trees, m2
     float min_spacing, min_height_above_sea, max_height_above_sea, max_slope_degrees;
     float river_clearance, grove_noise_scale, grove_strength;
+    // How the forests of plain trees have grown, see Forest::growWoods(). Meters.
+    int first_trees;            // each one starts a wood
+    float seed_distance;        // usual distance between a tree and its children
+    float far_seed_chance;      // the wind carries some seeds anywhere: they start other woods
+    float spacing_variation;    // up to this part more than min_spacing, by place: dense or light woods
+    int clearings;              // old fires, where nothing has grown again
+    float clearing_radius_min, clearing_radius_max;
+    float fruit_tree_clearing;  // free of plain trees around each fruit tree
     PlainTreeParameters plain_tree;
     FruitTreeParameters fruit_tree;
 };
@@ -186,6 +201,17 @@ struct DetailParameters {
     float house_distance;    // simpler houses beyond this
 };
 
+// Only for a computer with a dedicated graphics card; the other ones use 'detail'.
+struct GraphicsParameters {
+    std::string quality;      // "auto": high with a dedicated card, simple without. Or "high", "simple"
+    float terrain_distance, tree_distance, creature_distance, house_distance;  // like in 'detail'
+    float fur_distance;       // real hairs up to here
+    float grass_distance, grass_density, grass_height;  // meters, blades per square meter next to the camera, meters
+    float wind;               // 0 for none
+    int stones;               // on the slopes of the mountains; only to look at, nothing stops on them
+    float exposure, bloom, ambient_occlusion, clouds;
+};
+
 struct HudParameters {
     bool show_fps, show_timings;
     std::string font;  // inside the folder of the game
@@ -242,6 +268,7 @@ struct Parameters {
     LightingParameters lighting;
     SightParameters sight;
     DetailParameters detail;
+    GraphicsParameters graphics;
     HudParameters hud;
     AssistantParameters assistant;
     GraphParameters graph;
@@ -250,4 +277,6 @@ struct Parameters {
 
 // Throws std::runtime_error with a readable message if the file is missing or invalid.
 Parameters loadParameters(const std::string& path);
+// A number as it is, 0 for "random", or the number that stands for a word. Throws if it is not possible.
+int seedOf(const std::string& text);
 Parameters parseParameters(const std::string& json);  // the same, from the content of a file

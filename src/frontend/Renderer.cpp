@@ -5,13 +5,13 @@
 
 #include "frontend/Bodies.hpp"
 #include "frontend/Buildings.hpp"
+#include "frontend/Drawing.hpp"
+#include "frontend/Plants.hpp"
 #include "frontend/Shaders.hpp"
+#include "frontend/ShadersHigh.hpp"
+#include "frontend/Textures.hpp"
 
 namespace {
-
-struct Vertex {
-    Vec3 position, normal;
-};
 
 struct TerrainVertex {
     Vec3 position;
@@ -21,38 +21,6 @@ struct TerrainVertex {
 constexpr float kRiverUnits = 8;  // steps per meter
 
 constexpr int kChunkCells = 64;
-
-// The volume seen through a projection matrix, perspective or orthographic.
-class Frustum {
-public:
-    explicit Frustum(const Mat4& m) {
-        for (int i = 0; i < 6; ++i) {
-            const int row = i / 2;
-            const float sign = i % 2 ? -1.0f : 1.0f;
-            const auto k = [&](int c) { return m.m[size_t(c * 4 + 3)] + sign * m.m[size_t(c * 4 + row)]; };
-            const Vec3 n{k(0), k(1), k(2)};
-            const float inv = 1 / length(n);
-            planes_[size_t(i)] = {n * inv, k(3) * inv};
-        }
-    }
-    bool seesSphere(Vec3 center, float radius) const {
-        for (const Plane& p : planes_)
-            if (dot(p.normal, center) + p.offset < -radius) return false;
-        return true;
-    }
-    bool seesBox(Vec3 low, Vec3 high) const {
-        for (const Plane& p : planes_) {
-            const Vec3 corner{p.normal.x > 0 ? high.x : low.x, p.normal.y > 0 ? high.y : low.y,
-                              p.normal.z > 0 ? high.z : low.z};
-            if (dot(p.normal, corner) + p.offset < 0) return false;
-        }
-        return true;
-    }
-
-private:
-    struct Plane { Vec3 normal; float offset; };
-    std::array<Plane, 6> planes_;
-};
 
 struct BirdVertex {
     Vec3 position;  // for a wingspan of 1, looking towards -z
@@ -82,60 +50,8 @@ constexpr Vec3 kGorillaMouth{0, 1.56f, 1.42f};  // where it carries a fruit
 struct WaterVertex {
     Vec3 position;
     float along, across, fade;
+    float speed;  // of the water; 0 for the sea
 };
-
-struct Instance {
-    Vec3 position, scale;
-    float yaw;
-    Vec3 color;
-};
-
-GLuint createBuffer(GLenum target, const void* data, size_t bytes) {
-    GLuint buffer;
-    gl::GenBuffers(1, &buffer);
-    gl::BindBuffer(target, buffer);
-    gl::BufferData(target, GLsizeiptr(bytes), data, GL_STATIC_DRAW);
-    return buffer;
-}
-
-GLuint createVertexArray() {
-    GLuint array;
-    gl::GenVertexArrays(1, &array);
-    gl::BindVertexArray(array);
-    return array;
-}
-
-void attribute(GLuint location, int components, size_t stride, size_t offset, GLuint divisor = 0) {
-    gl::EnableVertexAttribArray(location);
-    gl::VertexAttribPointer(location, components, GL_FLOAT, GL_FALSE, GLsizei(stride),
-                            reinterpret_cast<const void*>(offset));
-    gl::VertexAttribDivisor(location, divisor);
-}
-
-void set(GLuint program, const char* name, float v) { gl::Uniform1f(gl::GetUniformLocation(program, name), v); }
-void set(GLuint program, const char* name, int v) { gl::Uniform1i(gl::GetUniformLocation(program, name), v); }
-void set(GLuint program, const char* name, Vec3 v) {
-    gl::Uniform3f(gl::GetUniformLocation(program, name), v.x, v.y, v.z);
-}
-void set(GLuint program, const char* name, const Mat4& v) {
-    gl::UniformMatrix4fv(gl::GetUniformLocation(program, name), 1, GL_FALSE, v.m.data());
-}
-
-template <class T>
-void drawInstances(GLuint vertexArray, GLuint buffer, GLsizei vertexCount, const std::vector<T>& instances) {
-    if (instances.empty()) return;
-    gl::BindBuffer(GL_ARRAY_BUFFER, buffer);
-    gl::BufferData(GL_ARRAY_BUFFER, GLsizeiptr(instances.size() * sizeof(T)), instances.data(), GL_STREAM_DRAW);
-    gl::BindVertexArray(vertexArray);
-    gl::DrawArraysInstanced(GL_TRIANGLES, 0, vertexCount, GLsizei(instances.size()));
-}
-
-using Triangles = std::vector<Vertex>;
-
-void addFlat(Triangles& out, Vec3 a, Vec3 b, Vec3 c) {  // counter-clockwise from outside
-    const Vec3 n = normalize(cross(b - a, c - a));
-    out.insert(out.end(), {{a, n}, {b, n}, {c, n}});
-}
 
 // Unit radius at the bottom, unit height.
 Triangles frustum(int sides, float topRadius, bool caps = true) {
@@ -154,58 +70,51 @@ Triangles frustum(int sides, float topRadius, bool caps = true) {
     return out;
 }
 
-// Sphere of radius 1, dented like foliage or smooth.
-Triangles ball(int subdivisions, bool foliage) {
-    std::vector<std::array<Vec3, 3>> faces;
-    for (const float sx : {-1.0f, 1.0f})
-        for (const float sy : {-1.0f, 1.0f})
-            for (const float sz : {-1.0f, 1.0f}) {
-                std::array<Vec3, 3> f{Vec3{sx, 0, 0}, Vec3{0, sy, 0}, Vec3{0, 0, sz}};
-                if (sx * sy * sz < 0) std::swap(f[1], f[2]);
-                faces.push_back(f);
-            }
-    for (int s = 0; s < subdivisions; ++s) {
-        std::vector<std::array<Vec3, 3>> finer;
-        for (const auto& [a, b, c] : faces) {
-            const Vec3 ab = normalize(a + b), bc = normalize(b + c), ca = normalize(c + a);
-            finer.insert(finer.end(), {{a, ab, ca}, {ab, b, bc}, {ca, bc, c}, {ab, bc, ca}});
-        }
-        faces = std::move(finer);
-    }
-    const auto dent = [&](Vec3 v) { return foliage ? v * blobSurface(v) : v; };
-    Triangles out;
-    for (const auto& [a, b, c] : faces) addFlat(out, dent(a), dent(b), dent(c));
-    if (!foliage)
-        for (Vertex& v : out) v.normal = normalize(v.position);
-    return out;
-}
-
-Vec3 linear(Vec3 c) { return {std::pow(c.x, 2.2f), std::pow(c.y, 2.2f), std::pow(c.z, 2.2f)}; }  // from sRGB
 Vec3 lighter(Vec3 c) { return {mix(c.x, 1, 0.4f), mix(c.y, 1, 0.4f), mix(c.z, 1, 0.4f)}; }
 
 // Depth at which the sea reaches its darkest color.
 float seaDeepDepth(const Parameters& p) { return p.terrain.sea_depth * 0.6f; }
 
+// Texture units.
+enum { kNearShadowUnit, kHeightUnit, kFarShadowUnit, kLiveShadowUnit, kRockUnit, kSoftUnit, kGravelUnit = Scenery::kMeadowUnit + 1 };
+
 std::string lit(const char* fragment) { return std::string(shaders::kCommon) + fragment; }
+std::string litHigh(const char* fragment) { return std::string(shaders::kCommon) + shaders::kHighTools + fragment; }
+
+// Distances of the simple or of the high quality.
+DetailParameters detailFor(const Parameters& p, bool high) {
+    const GraphicsParameters& g = p.graphics;
+    return high ? DetailParameters{g.terrain_distance, g.tree_distance, g.creature_distance, g.house_distance} : p.detail;
+}
 
 }  // namespace
 
-Renderer::Renderer(const Parameters& parameters, const World& world)
-    : p_(parameters), sun_(normalize(parameters.lighting.sun_direction)) {
-    skyProgram_ = gl::buildProgram(shaders::kSkyVertex, lit(shaders::kSkyFragment));
-    terrainProgram_ = gl::buildProgram(shaders::kTerrainVertex, lit(shaders::kTerrainFragment));
-    objectProgram_ = gl::buildProgram(shaders::kObjectVertex, lit(shaders::kObjectFragment));
-    waterProgram_ = gl::buildProgram(shaders::kWaterVertex, lit(shaders::kWaterFragment));
-    terrainDepthProgram_ = gl::buildProgram(shaders::kTerrainVertex, shaders::kDepthFragment);
-    objectDepthProgram_ = gl::buildProgram(shaders::kObjectVertex, shaders::kDepthFragment);
+// The sources start with their version: what depends on the quality comes just after.
+GLuint Renderer::program(const char* vertex, const std::string& fragment, const char* options) const {
+    const auto complete = [&](std::string source) {
+        if (high_) source.insert(source.find('\n') + 1, std::string("#define HIGH\n") + options);
+        return source;
+    };
+    return gl::buildProgram(complete(vertex), complete(fragment));
+}
 
-    birdProgram_ = gl::buildProgram(shaders::kBirdVertex, lit(shaders::kBirdFragment));
+Renderer::Renderer(const Parameters& parameters, const World& world, bool high)
+    : p_(parameters), high_(high), sun_(normalize(parameters.lighting.sun_direction)) {
+    p_.detail = detailFor(parameters, high);
+    skyProgram_ = program(shaders::kSkyVertex, lit(shaders::kSkyFragment));
+    terrainProgram_ = program(shaders::kTerrainVertex, high ? litHigh(shaders::kTerrainHighFragment) : lit(shaders::kTerrainFragment));
+    objectProgram_ = program(shaders::kObjectVertex, lit(shaders::kObjectFragment));
+    waterProgram_ = program(shaders::kWaterVertex, lit(shaders::kWaterFragment));
+    terrainDepthProgram_ = program(shaders::kTerrainVertex, shaders::kDepthFragment);
+    objectDepthProgram_ = program(shaders::kObjectVertex, shaders::kDepthFragment);
 
-    walkerProgram_ = gl::buildProgram(shaders::kWalkerVertex, lit(shaders::kWalkerFragment));
-    walkerDepthProgram_ = gl::buildProgram(shaders::kWalkerVertex, shaders::kDepthFragment);
-    blobProgram_ = gl::buildProgram(shaders::kBlobVertex, shaders::kBlobFragment);
+    birdProgram_ = program(shaders::kBirdVertex, lit(shaders::kBirdFragment));
 
-    sightProgram_ = gl::buildProgram(shaders::kSightVertex, shaders::kSightFragment);
+    walkerProgram_ = program(shaders::kWalkerVertex, lit(shaders::kWalkerFragment));
+    walkerDepthProgram_ = program(shaders::kWalkerVertex, shaders::kDepthFragment);
+    blobProgram_ = program(shaders::kBlobVertex, shaders::kBlobFragment);
+
+    sightProgram_ = program(shaders::kSightVertex, shaders::kSightFragment);
 
     emptyVertexArray_ = createVertexArray();
     buildTerrain(p_, world.terrain);
@@ -233,9 +142,27 @@ Renderer::Renderer(const Parameters& parameters, const World& world)
     buildSight();
     GLint largest = 0;
     gl::GetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
-    shadowSize_ = std::clamp(p_.lighting.shadow_map_size, 256, int(largest));
-    buildShadowMap(nearShadow_, p_.lighting.sharp_shadow_distance);
-    buildShadowMap(farShadow_, std::min(p_.terrain.island_radius * 1.35f, p_.terrain.size * 0.71f));
+    const auto sizeOf = [&](int size) { return std::clamp(size, 256, int(largest)); };
+    const int usual = sizeOf(p_.lighting.shadow_map_size);
+    buildShadowMap(nearShadow_, p_.lighting.sharp_shadow_distance, high ? sizeOf(usual * 2) : usual);
+    buildShadowMap(farShadow_, std::min(world.terrain.landRadius() + 40, p_.terrain.size * 0.71f), usual);
+    if (high) {
+        std::string plantVertex = shaders::kPlantVertex;
+        plantVertex.insert(plantVertex.find('\n') + 1, std::string("uniform float uTime;\nuniform sampler2D uSoftTexture;\n") + shaders::kWind);
+        plantProgram_ = program(plantVertex.c_str(), litHigh(shaders::kPlantFragment));
+        plantDepthProgram_ = program(plantVertex.c_str(), shaders::kDepthFragment);
+        grassProgram_ = program((litHigh(shaders::kWind) + shaders::kGrassVertex).c_str(), lit(shaders::kGrassFragment));
+        stoneProgram_ = program(shaders::kObjectVertex, litHigh(shaders::kStoneFragment));
+        furProgram_ = program(shaders::kWalkerVertex, lit(shaders::kFurFragment), "#define FUR\n");
+        birdDepthProgram_ = program(shaders::kBirdVertex, shaders::kDepthFragment);
+        rockTexture_ = rockTexture();
+        softTexture_ = softTexture();
+        gravelTexture_ = gravelTexture();
+        buildShadowMap(liveShadow_, 45, sizeOf(usual));
+        buildPlants();
+        scenery_.emplace(p_, world);
+        effects_.emplace(p_.graphics, p_.window.msaa_samples);
+    }
     gl::Enable(GL_DEPTH_TEST);
     gl::Enable(GL_MULTISAMPLE);
     gl::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -330,43 +257,57 @@ void Renderer::buildWater(const World& world) {
         attribute(0, 3, sizeof(WaterVertex), offsetof(WaterVertex, position));
         attribute(1, 2, sizeof(WaterVertex), offsetof(WaterVertex, along));
         attribute(2, 1, sizeof(WaterVertex), offsetof(WaterVertex, fade));
+        attribute(3, 1, sizeof(WaterVertex), offsetof(WaterVertex, speed));
         return mesh;
     };
 
     const float e = p_.camera.far_plane + p_.camera.max_distance_from_center, y = world.seaLevel;
-    const auto corner = [&](float x, float z) { return WaterVertex{{x, y, z}, x, z, 1}; };
+    const auto corner = [&](float x, float z) { return WaterVertex{{x, y, z}, x, z, 1, 0}; };
     sea_ = upload({corner(-e, -e), corner(-e, e), corner(e, -e), corner(e, -e), corner(-e, e), corner(e, e)});
 
     std::vector<WaterVertex> vertices;
     for (const River& river : world.terrain.rivers()) {
         // One cross-section per point, wide enough to end inside the banks.
-        std::vector<std::array<WaterVertex, 2>> sections;
+        constexpr int kAcross = 7;
+        std::vector<std::array<WaterVertex, kAcross>> sections;
+        const auto flowAt = [&](size_t i) {
+            const RiverPoint &before = river[i > 3 ? i - 3 : 0], &after = river[std::min(i + 3, river.size() - 1)];
+            return normalize(Vec2{after.x - before.x, after.z - before.z});
+        };
         float along = 0;
         for (size_t i = 0; i < river.size(); ++i) {
-            const RiverPoint &q = river[i], &before = river[i > 3 ? i - 3 : 0],
-                             &after = river[std::min(i + 3, river.size() - 1)];
-            const Vec3 flow = normalize(Vec3{after.x - before.x, 0, after.z - before.z});
+            const RiverPoint& q = river[i];
+            const Vec2 flow = flowAt(i), before = flowAt(i > 3 ? i - 3 : 0), after = flowAt(std::min(i + 3, river.size() - 1));
             if (i > 0) along += std::hypot(q.x - river[i - 1].x, q.z - river[i - 1].z);
             const float opening = smoothstep(0, 12, along);
             const float half = q.halfWidth + p_.rivers.bank_width * 0.5f * opening;
+            // Inside a bend, it stops at the center of the bend: the water would cover itself.
+            const float turn = (before.x * after.z - before.z * after.x) / 6, center = 0.95f / std::max(std::abs(turn), 1e-4f);
             // Dissolve into the sea at the mouth.
             const float fade = smoothstep(0.03f, 1.5f, q.waterLevel - world.seaLevel) * opening;
-            const Vec3 middle{q.x, q.waterLevel, q.z}, side{-flow.z * half, 0, flow.x * half};
-            sections.push_back({WaterVertex{middle - side, along, -half, fade},
-                                WaterVertex{middle + side, along, half, fade}});
+            auto& section = sections.emplace_back();
+            for (int k = 0; k < kAcross; ++k) {
+                float across = half * (2 * float(k) / (kAcross - 1) - 1);
+                if (across * turn > 0) across = std::clamp(across, -center, center);
+                const float x = q.x - flow.z * across, z = q.z + flow.x * across;
+                // Where two parts of the river meet, both are at the level of the nearest one.
+                section[size_t(k)] = {{x, mix(q.waterLevel, world.terrain.riverLevel(x, z), opening), z}, along, across, fade, q.speed};
+            }
         }
-        for (size_t i = 0; i + 1 < sections.size(); ++i) {
-            const auto &a = sections[i], &b = sections[i + 1];
-            vertices.insert(vertices.end(), {a[0], a[1], b[0], b[0], a[1], b[1]});
-        }
+        for (size_t i = 0; i + 1 < sections.size(); ++i)
+            for (size_t k = 0; k + 1 < kAcross; ++k) {
+                const auto &a = sections[i], &b = sections[i + 1];
+                vertices.insert(vertices.end(), {a[k], a[k + 1], b[k], b[k], a[k + 1], b[k + 1]});
+            }
     }
     rivers_ = upload(vertices);
 }
 
-void Renderer::buildShadowMap(ShadowMap& map, float extent) {
+void Renderer::buildShadowMap(ShadowMap& map, float extent, int size) {
+    map.size = size;
     gl::GenTextures(1, &map.texture);
     gl::BindTexture(GL_TEXTURE_2D, map.texture);
-    gl::TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, shadowSize_, shadowSize_, 0, GL_DEPTH_COMPONENT,
+    gl::TexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, size, size, 0, GL_DEPTH_COMPONENT,
                    GL_UNSIGNED_INT, nullptr);
     for (const GLenum filter : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER})
         gl::TexParameteri(GL_TEXTURE_2D, filter, GL_LINEAR);
@@ -413,16 +354,20 @@ void Renderer::drawTerrain(const Mat4& viewProjection, Vec3 eye) {
     }
 }
 
-void Renderer::drawForest(const Forest& forest, const Mat4& viewProjection, Vec3 eye, bool shadowsOnly) {
+void Renderer::drawForest(const Forest& forest, const Mat4& viewProjection, Vec3 eye, Pass pass, GLuint plantProgram) {
+    const bool shadowsOnly = pass != Pass::View;
     const Frustum frustum(viewProjection);
     static std::array<std::vector<Instance>, kBatchCount> instances;  // reused to avoid allocations
     for (auto& list : instances) list.clear();
+    static std::array<std::array<std::vector<Instance>, kPlantLevels>, kPlants> plants;
+    for (auto& shape : plants)
+        for (auto& list : shape) list.clear();
     const float r = p_.fruits.radius;
     for (const Tree& tree : forest.trees()) {
         if (!tree.standing) {
             const TreePart& trunk = tree.parts[0];  // a stump remains
             if (!shadowsOnly && length(tree.position - eye) < p_.detail.tree_distance)
-                instances[kTrunks].push_back({trunk.position, {trunk.scale.x, 0.45f, trunk.scale.z}, trunk.yaw, trunk.color});
+                (plantProgram ? plants[0][0] : instances[kTrunks]).push_back({trunk.position, {trunk.scale.x, 0.45f, trunk.scale.z}, trunk.yaw, trunk.color});
             continue;
         }
         const float halfHeight = (tree.top - tree.position.y) / 2;
@@ -433,7 +378,14 @@ void Renderer::drawForest(const Forest& forest, const Mat4& viewProjection, Vec3
         const bool far = shadowsOnly || distance > p_.detail.tree_distance;
         const bool veryFar = distance > p_.detail.tree_distance * 3;
         const bool selected = tree.id == selectedTree_;
+        // Real leaves near the camera; the far trees are the same as in the simple quality.
+        const bool leafy = plantProgram && (shadowsOnly || distance < p_.detail.tree_distance * 5);
+        const size_t level = far ? 2 : distance > p_.detail.tree_distance * 0.45f ? 1 : 0;
         for (const TreePart& part : tree.parts) {
+            if (leafy) {
+                plants[size_t(part.shape)][level].push_back({part.position, part.scale, part.yaw, selected ? lighter(part.color) : part.color});
+                continue;
+            }
             const int batch = part.shape == PartShape::Trunk  ? (far ? kFarTrunks : kTrunks)
                               : part.shape == PartShape::Cone ? (far ? kFarCones : kCones)
                               : veryFar                       ? kVeryFarBlobs
@@ -441,12 +393,56 @@ void Renderer::drawForest(const Forest& forest, const Mat4& viewProjection, Vec3
                                                               : kBlobs;
             instances[size_t(batch)].push_back({part.position, part.scale, part.yaw, selected ? lighter(part.color) : part.color});
         }
-        if (!veryFar && !shadowsOnly)
+        if ((!veryFar || leafy) && !shadowsOnly)
             for (const Fruit& fruit : tree.fruits)
-                if (fruit.ripe) instances[far ? kFarFruits : kFruits].push_back({fruit.position, {r, r, r}, 0, tree.fruitColor});
+                if (fruit.ripe) {
+                    // Each orange is turned another way, and not exactly of the same color.
+                    const float own = std::sin(fruit.position.x * 12.3f + fruit.position.z * 7.7f);
+                    // In front of the leaves, which stick out of the crown.
+                    const Vec3 out = normalize(Vec3{fruit.position.x - tree.position.x, 0, fruit.position.z - tree.position.z});
+                    if (leafy) plants[kOranges][level].push_back({fruit.position + out * 0.2f - Vec3{0, 0.08f, 0}, Vec3{r, r, r} * (1 + 0.1f * own), own * 9, fruitColor(tree.fruitColor) * (1 - 0.06f * own)});
+                    else instances[far ? kFarFruits : kFruits].push_back({fruit.position, {r, r, r}, 0, fruitColor(tree.fruitColor)});
+                }
     }
     for (size_t i = 0; i < kBatchCount; ++i)
         drawInstances(batches_[i].mesh.vertexArray, batches_[i].instanceBuffer, batches_[i].mesh.count, instances[i]);
+    if (!plantProgram) return;
+    gl::UseProgram(plantProgram);
+    for (size_t shape = 0; shape < plants.size(); ++shape) {
+        const bool bark = shape == size_t(PartShape::Trunk);
+        set(plantProgram, "uKind", int(shape));
+        if (!bark) gl::Disable(GL_CULL_FACE);  // a leaf has two sides
+        for (size_t level = 0; level < kPlantLevels; ++level) {
+            const Batch& batch = plants_[shape][level];
+            drawInstances(batch.mesh.vertexArray, batch.instanceBuffer, batch.mesh.count, plants[shape][level]);
+        }
+    }
+    if (!shadowsOnly) gl::Enable(GL_CULL_FACE);
+}
+
+Vec3 Renderer::fruitColor(Vec3 usual) const { return high_ ? Vec3{1.0f, 0.57f, 0.05f} : usual; }
+
+void Renderer::buildPlants() {
+    const PlantMesh meshes[kPlants][kPlantLevels] = {{barkMesh(28, 20), barkMesh(14, 8), barkMesh(8, 4)},
+                                                    {needleMesh(12, 12, 20), needleMesh(12, 12, 12), needleMesh(7, 9, 3)},
+                                                    {leafMesh(430, 9, 0.17f, true), leafMesh(330, 7, 0.21f, false), leafMesh(110, 4, 0.40f, false)},
+                                                    {orangeMesh(5), orangeMesh(3), orangeMesh(1)}};
+    for (size_t shape = 0; shape < kPlants; ++shape)
+        for (size_t level = 0; level < kPlantLevels; ++level) {
+            const PlantMesh& mesh = meshes[shape][level];
+            Batch& batch = plants_[shape][level];
+            batch.mesh = {createVertexArray(), GLsizei(mesh.size())};
+            createBuffer(GL_ARRAY_BUFFER, mesh.data(), mesh.size() * sizeof(PlantVertex));
+            attribute(0, 3, sizeof(PlantVertex), offsetof(PlantVertex, position));
+            attribute(1, 3, sizeof(PlantVertex), offsetof(PlantVertex, normal));
+            attribute(6, 2, sizeof(PlantVertex), offsetof(PlantVertex, shade));
+            attribute(7, 2, sizeof(PlantVertex), offsetof(PlantVertex, leaf));
+            batch.instanceBuffer = createBuffer(GL_ARRAY_BUFFER, nullptr, 0);
+            attribute(2, 3, sizeof(Instance), offsetof(Instance, position), 1);
+            attribute(3, 3, sizeof(Instance), offsetof(Instance, scale), 1);
+            attribute(4, 1, sizeof(Instance), offsetof(Instance, yaw), 1);
+            attribute(5, 3, sizeof(Instance), offsetof(Instance, color), 1);
+        }
 }
 
 void Renderer::buildBird() {
@@ -553,10 +549,17 @@ Renderer::Batch Renderer::walkerBatch(const WalkerMesh& m) {
 
 void Renderer::buildBodies() {
     for (const Sex sex : {Sex::Male, Sex::Female}) {
-        const Sculpture gorilla = gorillaBody(sex), human = humanBody(sex), goat = goatBody(sex), rabbit = rabbitBody(sex);
+        const Sculpture gorilla = gorillaBody(sex, high_), human = humanBody(sex, high_), goat = goatBody(sex, high_), rabbit = rabbitBody(sex, high_);
         const auto levels = [](const Sculpture& body, float near, float far) {
             return Levels{walkerBatch(body.mesh(near)), walkerBatch(body.mesh(far))};
         };
+        if (high_) {
+            gorillas_[size_t(sex)] = levels(gorilla, 0.0125f, 0.030f);
+            humans_[size_t(sex)] = levels(human, 0.0075f, 0.017f);
+            goats_[size_t(sex)] = levels(goat, 0.0095f, 0.022f);
+            rabbits_[size_t(sex)] = levels(rabbit, 0.0095f, 0.021f);
+            continue;
+        }
         gorillas_[size_t(sex)] = levels(gorilla, 0.030f, 0.065f);
         humans_[size_t(sex)] = levels(human, 0.017f, 0.038f);
         goats_[size_t(sex)] = levels(goat, 0.022f, 0.046f);
@@ -570,15 +573,17 @@ void Renderer::buildHouses() {
 }
 
 // All the creatures that walk, if they are in view. The far ones have fewer triangles.
-void Renderer::drawWalkers(const Simulation& simulation, const Mat4& viewProjection, Vec3 eye) {
+void Renderer::drawWalkers(const Simulation& simulation, const Mat4& viewProjection, Vec3 eye, Walking what) {
     const Frustum frustum(viewProjection);
-    const auto draw = [&](const auto& species, const auto& creatures, const std::array<Levels, 2>& bodies, float step, float width, const auto& isHidden, float hop = 0) {
+    const auto draw = [&](const auto& species, const auto& creatures, const std::array<Levels, 2>& bodies, float step, float width, const auto& isHidden, float hair, float hop = 0) {
         std::array<std::array<std::vector<WalkerInstance>, 2>, 2> instances;
         for (const auto& c : creatures) {
             const Walker::Pose pose = c.pose(species.drawPart());
             const float scale = species.scale(c);
             if (isHidden(c) || !frustum.seesSphere(pose.position + Vec3{0, 1.2f * scale, 0}, 2.2f * scale)) continue;
-            const bool far = length(pose.position - eye) > p_.detail.creature_distance;
+            const float distance = length(pose.position - eye);
+            if (what == Walking::Fur && distance > p_.graphics.fur_distance) continue;
+            const bool far = what != Walking::Bodies || distance > p_.detail.creature_distance;
             // Not all exactly of the same color.
             const float shade = 0.05f * std::sin(float(c.id) * 2.4f);
             const float leap = c.walking && c.isAlive() ? hop * scale * std::max(0.0f, std::sin(pose.walkPhase)) : 0;
@@ -587,13 +592,25 @@ void Renderer::drawWalkers(const Simulation& simulation, const Mat4& viewProject
                                                      selectedCreature_.is(species, c.id) ? 0.25f : shade});
         }
         for (size_t sex = 0; sex < 2; ++sex)
-            for (size_t far = 0; far < 2; ++far) drawIndexed(bodies[sex][far], instances[sex][far]);
+            for (size_t far = 0; far < 2; ++far) {
+                if (what != Walking::Fur || instances[sex][far].empty()) {
+                    drawIndexed(bodies[sex][far], instances[sex][far]);
+                    continue;
+                }
+                constexpr int kLayers = 28;
+                set(furProgram_, "uFurLength", hair);
+                for (int layer = 1; layer <= kLayers; ++layer) {
+                    set(furProgram_, "uLayer", float(layer) / kLayers);
+                    if (layer == 1) drawIndexed(bodies[sex][far], instances[sex][far]);
+                    else gl::DrawElementsInstanced(GL_TRIANGLES, bodies[sex][far].mesh.count, GL_UNSIGNED_INT, nullptr, GLsizei(instances[sex][far].size()));
+                }
+            }
     };
     const auto never = [](const auto&) { return false; };
-    draw(simulation.gorillas(), simulation.gorillas().gorillas(), gorillas_, 0.5f, 0.5f, never);
-    draw(simulation.humans(), simulation.humans().humans(), humans_, 0.6f, 0.2f, [](const Human& h) { return h.isInHouse(); });
-    draw(simulation.goats(), simulation.goats().animals(), goats_, 0.6f, 0.26f, never);
-    draw(simulation.rabbits(), simulation.rabbits().animals(), rabbits_, 0.75f, 0.3f, never, 0.35f);
+    draw(simulation.gorillas(), simulation.gorillas().gorillas(), gorillas_, 0.5f, 0.5f, never, 0.060f);
+    draw(simulation.humans(), simulation.humans().humans(), humans_, 0.6f, 0.2f, [](const Human& h) { return h.isInHouse(); }, 0.016f);
+    draw(simulation.goats(), simulation.goats().animals(), goats_, 0.6f, 0.26f, never, 0.042f);
+    draw(simulation.rabbits(), simulation.rabbits().animals(), rabbits_, 0.75f, 0.3f, never, 0.050f, 0.35f);
 }
 
 // Only the houses in view. The far ones have fewer triangles, and so have the shadows.
@@ -618,7 +635,16 @@ void Renderer::drawCarriedFruits(const Gorillas& gorillas) {
         if (!g.carriesFruit) continue;
         const Walker::Pose pose = g.pose(gorillas.drawPart());
         const Vec2 ahead = directionOf(pose.yaw) * kGorillaMouth.z;
-        fruits.push_back({pose.position + Vec3{ahead.x, kGorillaMouth.y, ahead.z} * gorillas.scale(g), {r, r, r}, 0, g.fruitColor});
+        fruits.push_back({pose.position + Vec3{ahead.x, kGorillaMouth.y, ahead.z} * gorillas.scale(g), {r, r, r}, 0, fruitColor(g.fruitColor)});
+    }
+    if (high_) {
+        gl::UseProgram(plantProgram_);
+        set(plantProgram_, "uKind", int(kOranges));
+        set(plantProgram_, "uWind", 0.0f);  // held
+        drawInstances(plants_[kOranges][0].mesh.vertexArray, plants_[kOranges][0].instanceBuffer, plants_[kOranges][0].mesh.count, fruits);
+        set(plantProgram_, "uWind", p_.graphics.wind);
+        gl::UseProgram(objectProgram_);
+        return;
     }
     drawInstances(batches_[kFruits].mesh.vertexArray, batches_[kFruits].instanceBuffer, batches_[kFruits].mesh.count, fruits);
 }
@@ -661,8 +687,8 @@ void Renderer::drawSight(const World& world, const Mat4& viewProjection, Vec3 ey
     gl::UseProgram(sightProgram_);
     set(sightProgram_, "uViewProjection", viewProjection);
     set(sightProgram_, "uEye", eye);
-    set(sightProgram_, "uSeen", p_.sight.seen_color);
-    set(sightProgram_, "uHidden", p_.sight.hidden_color);
+    set(sightProgram_, "uSeen", high_ ? linear(p_.sight.seen_color) : p_.sight.seen_color);
+    set(sightProgram_, "uHidden", high_ ? linear(p_.sight.hidden_color) : p_.sight.hidden_color);
     set(sightProgram_, "uOpacity", p_.sight.opacity);
     gl::BindVertexArray(sight_.vertexArray);
     gl::BindBuffer(GL_ARRAY_BUFFER, sightBuffer_);
@@ -688,28 +714,63 @@ void Renderer::drawBlobs(const Simulation& simulation) {
     drawInstances(blob_.mesh.vertexArray, blob_.instanceBuffer, blob_.mesh.count, blobs);
 }
 
-void Renderer::renderShadows(ShadowMap& map, const World& world, Vec3 center, Vec3 eye) {
+void Renderer::aimShadowMap(ShadowMap& map, Vec3 center) const {
     const Vec3 up = std::abs(sun_.y) > 0.99f ? Vec3{0, 0, 1} : Vec3{0, 1, 0};
     // Move in whole texels, so that shadow edges do not crawl when the map follows the camera.
     const Vec3 right = normalize(cross(sun_ * -1, up)), top = cross(right, sun_ * -1);
-    const float texel = 2 * map.extent / float(shadowSize_);
+    const float texel = 2 * map.extent / float(map.size);
     const auto snap = [&](Vec3 axis) { return axis * (std::round(dot(center, axis) / texel) * texel - dot(center, axis)); };
     center += snap(right) + snap(top);
     map.matrix = orthographic(map.extent, 0, map.depthRange) * lookTo(center + sun_ * (map.depthRange / 2), sun_ * -1, up);
+}
 
+void Renderer::renderShadows(ShadowMap& map, const World& world, Vec3 center, Vec3 eye) {
+    aimShadowMap(map, center);
     gl::BindFramebuffer(GL_FRAMEBUFFER, map.framebuffer);
-    gl::Viewport(0, 0, shadowSize_, shadowSize_);
+    gl::Viewport(0, 0, map.size, map.size);
     gl::Clear(GL_DEPTH_BUFFER_BIT);
     gl::UseProgram(terrainDepthProgram_);
     set(terrainDepthProgram_, "uViewProjection", map.matrix);
     drawTerrain(map.matrix, eye);
     gl::UseProgram(objectDepthProgram_);
     set(objectDepthProgram_, "uViewProjection", map.matrix);
-    drawForest(world.forest, map.matrix, eye, true);
+    const bool leaves = high_ && &map == &nearShadow_;
+    if (scenery_) scenery_->drawStones(map.matrix, eye, true);
+    if (leaves) {
+        gl::UseProgram(plantDepthProgram_);
+        set(plantDepthProgram_, "uViewProjection", map.matrix);
+        gl::UseProgram(objectDepthProgram_);
+    }
+    drawForest(world.forest, map.matrix, eye, leaves ? Pass::NearShadows : Pass::FarShadows, leaves ? plantDepthProgram_ : 0);
     gl::UseProgram(walkerDepthProgram_);
     set(walkerDepthProgram_, "uViewProjection", map.matrix);
     drawHouses(world, map.matrix, eye, true);
     gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// The creatures move: their shadows are drawn at every frame, but only around the camera.
+void Renderer::drawLiveShadows(const Simulation& simulation, const Camera& camera) {
+    const Vec3 eye = camera.position();
+    aimShadowMap(liveShadow_, eye + camera.viewDirection() * (liveShadow_.extent * 0.7f));
+    gl::BindFramebuffer(GL_FRAMEBUFFER, liveShadow_.framebuffer);
+    gl::Viewport(0, 0, liveShadow_.size, liveShadow_.size);
+    gl::Clear(GL_DEPTH_BUFFER_BIT);
+    gl::UseProgram(walkerDepthProgram_);
+    set(walkerDepthProgram_, "uViewProjection", liveShadow_.matrix);
+    drawWalkers(simulation, liveShadow_.matrix, eye, Walking::Shadows);
+    gl::UseProgram(birdDepthProgram_);
+    set(birdDepthProgram_, "uViewProjection", liveShadow_.matrix);
+    set(birdDepthProgram_, "uWingspan", p_.birds.wingspan);
+    drawBirds(simulation.birds());
+    gl::BindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// Hairs of the creatures next to the camera.
+void Renderer::drawFur(const Simulation& simulation, const Mat4& viewProjection, Vec3 eye) {
+    useLit(furProgram_, viewProjection, eye);
+    set(furProgram_, "uFurDensity", 135.0f);
+    set(furProgram_, "uFurDistance", p_.graphics.fur_distance);
+    drawWalkers(simulation, viewProjection, eye, Walking::Fur);
 }
 
 // The world is static, so shadows only change when a tree falls, a house grows, or the camera
@@ -745,27 +806,61 @@ void Renderer::useLit(GLuint program, const Mat4& viewProjection, Vec3 eye) cons
     set(program, "uSkyHorizon", linear(p_.colors.sky_horizon));
     set(program, "uShadowStrength", l.shadow_strength);
     const auto shadow = [&](const ShadowMap& map, const char* matrix, const char* sampler, const char* settings, int unit) {
-        const float texel = 2 * map.extent / float(shadowSize_);
+        const float texel = 2 * map.extent / float(map.size);
         set(program, matrix, map.matrix);
         set(program, sampler, unit);
-        set(program, settings, Vec3{1 / float(shadowSize_), texel, (0.25f + texel) / map.depthRange});
+        set(program, settings, Vec3{1 / float(map.size), texel, (0.25f + texel) / map.depthRange});
     };
-    shadow(nearShadow_, "uNearShadowMatrix", "uNearShadowMap", "uNearShadow", 0);
-    shadow(farShadow_, "uFarShadowMatrix", "uFarShadowMap", "uFarShadow", 2);
+    shadow(nearShadow_, "uNearShadowMatrix", "uNearShadowMap", "uNearShadow", kNearShadowUnit);
+    shadow(farShadow_, "uFarShadowMatrix", "uFarShadowMap", "uFarShadow", kFarShadowUnit);
+    if (!high_) return;
+    shadow(liveShadow_, "uLiveShadowMatrix", "uLiveShadowMap", "uLiveShadow", kLiveShadowUnit);
+    set(program, "uTime", time_);
+    set(program, "uClouds", p_.graphics.clouds);
+    set(program, "uRockTexture", int(kRockUnit));
+    set(program, "uSoftTexture", int(kSoftUnit));
+    set(program, "uGravelTexture", int(kGravelUnit));
+    set(program, "uWind", p_.graphics.wind);
+}
+
+// The creatures that bend the grass, the nearest ones first.
+static std::vector<std::array<float, 4>> bodiesNear(const Simulation& simulation, Vec3 eye) {
+    std::vector<std::array<float, 4>> bodies;
+    const auto addAll = [&](const auto& species, const auto& creatures, float radius) {
+        for (const auto& creature : creatures) {
+            const Vec3 p = creature.pose(species.drawPart()).position;
+            if (length(p - eye) < 70) bodies.push_back({p.x, p.y, p.z, radius * species.scale(creature)});
+        }
+    };
+    addAll(simulation.gorillas(), simulation.gorillas().gorillas(), 1.5f);
+    addAll(simulation.humans(), simulation.humans().humans(), 0.8f);
+    addAll(simulation.goats(), simulation.goats().animals(), 1.2f);
+    addAll(simulation.rabbits(), simulation.rabbits().animals(), 1.9f);  // lower than the grass
+    const auto away = [&](const std::array<float, 4>& b) { return length(Vec3{b[0], b[1], b[2]} - eye); };
+    std::sort(bodies.begin(), bodies.end(), [&](const auto& a, const auto& b) { return away(a) < away(b); });
+    return bodies;
 }
 
 void Renderer::draw(const Simulation& simulation, const Camera& camera, int bottom, int width, int height,
                     float time) {
     const World& world = simulation.world();
+    time_ = time;
     updateShadows(world, camera.position());
+    if (high_) drawLiveShadows(simulation, camera);
 
     const float aspect = float(width) / float(height);
     const Mat4 viewProjection = camera.viewProjection(aspect);
     const Vec3 eye = camera.position();
     const auto& c = p_.colors;
 
-    gl::Viewport(0, bottom, width, height);
+    if (effects_) effects_->begin(width, height);
+    else gl::Viewport(0, bottom, width, height);
     gl::Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    if (high_)
+        for (const auto& [unit, texture] : {std::pair{kLiveShadowUnit, liveShadow_.texture}, {kRockUnit, rockTexture_}, {kSoftUnit, softTexture_}, {kGravelUnit, gravelTexture_}}) {
+            gl::ActiveTexture(GL_TEXTURE0 + GLenum(unit));
+            gl::BindTexture(GL_TEXTURE_2D, texture);
+        }
     gl::ActiveTexture(GL_TEXTURE1);
     gl::BindTexture(GL_TEXTURE_2D, heightMap_);
     gl::ActiveTexture(GL_TEXTURE2);
@@ -774,9 +869,10 @@ void Renderer::draw(const Simulation& simulation, const Camera& camera, int bott
     gl::BindTexture(GL_TEXTURE_2D, nearShadow_.texture);
 
     gl::Enable(GL_CULL_FACE);  // ground and trees are closed, their back faces are never seen
+    if (high_) useLit(plantProgram_, viewProjection, eye);
     useLit(objectProgram_, viewProjection, eye);
-    drawForest(world.forest, viewProjection, eye, false);
     drawCarriedFruits(simulation.gorillas());
+    drawForest(world.forest, viewProjection, eye, Pass::View, plantProgram_);
 
     useLit(terrainProgram_, viewProjection, eye);
     set(terrainProgram_, "uSand", linear(c.sand));
@@ -787,7 +883,16 @@ void Renderer::draw(const Simulation& simulation, const Camera& camera, int bott
     set(terrainProgram_, "uSeaLevel", world.seaLevel);
     set(terrainProgram_, "uSandHeight", c.sand_height);
     set(terrainProgram_, "uSnowHeight", c.snow_height);
+    if (high_) set(terrainProgram_, "uGrassDistance", p_.graphics.grass_distance);
     drawTerrain(viewProjection, eye);
+    if (scenery_) {
+        useLit(stoneProgram_, viewProjection, eye);
+        set(stoneProgram_, "uSeaLevel", world.seaLevel);
+        set(stoneProgram_, "uSnowHeight", c.snow_height);
+        set(stoneProgram_, "uSnow", linear(c.snow));
+        set(stoneProgram_, "uGrass", linear(c.grass));
+        scenery_->drawStones(viewProjection, eye, false);
+    }
     gl::Disable(GL_CULL_FACE);
 
     const auto useHeightMap = [&](GLuint program) {
@@ -805,8 +910,16 @@ void Renderer::draw(const Simulation& simulation, const Camera& camera, int bott
     gl::Disable(GL_BLEND);
 
     useLit(walkerProgram_, viewProjection, eye);
-    drawWalkers(simulation, viewProjection, eye);
+    drawWalkers(simulation, viewProjection, eye, Walking::Bodies);
     drawHouses(world, viewProjection, eye, false);
+    if (high_) {
+        drawFur(simulation, viewProjection, eye);
+        useLit(grassProgram_, viewProjection, eye);
+        useHeightMap(grassProgram_);
+        set(grassProgram_, "uGrass", linear(c.grass));
+        set(grassProgram_, "uDryGrass", linear(c.dry_grass));
+        scenery_->drawGrass(grassProgram_, world, viewProjection, eye, bodiesNear(simulation, eye));
+    }
 
     useLit(birdProgram_, viewProjection, eye);
     set(birdProgram_, "uWingspan", p_.birds.wingspan);
@@ -827,7 +940,6 @@ void Renderer::draw(const Simulation& simulation, const Camera& camera, int bott
     useLit(waterProgram_, viewProjection, eye);
     useHeightMap(waterProgram_);
     set(waterProgram_, "uTime", time);
-    set(waterProgram_, "uFlowSpeed", p_.rivers.flow_speed);
     gl::Enable(GL_BLEND);
     set(waterProgram_, "uRiver", 0);
     set(waterProgram_, "uShallow", linear(c.sea_shallow));
@@ -836,11 +948,13 @@ void Renderer::draw(const Simulation& simulation, const Camera& camera, int bott
     gl::BindVertexArray(sea_.vertexArray);
     gl::DrawArrays(GL_TRIANGLES, 0, sea_.count);
     set(waterProgram_, "uRiver", 1);
+    set(waterProgram_, "uBed", linear(c.sand * 0.62f));
     set(waterProgram_, "uShallow", linear(c.river));
     set(waterProgram_, "uDeep", linear(c.river * 0.8f));
-    set(waterProgram_, "uDeepDepth", p_.rivers.depth);
+    set(waterProgram_, "uDeepDepth", p_.rivers.max_depth * 1.3f);
     gl::BindVertexArray(rivers_.vertexArray);
     gl::DrawArrays(GL_TRIANGLES, 0, rivers_.count);
     drawSight(world, viewProjection, eye);
     gl::Disable(GL_BLEND);
+    if (effects_) effects_->end(bottom, p_.camera.near_plane, p_.camera.far_plane, tangent, aspect);
 }

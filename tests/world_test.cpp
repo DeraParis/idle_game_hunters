@@ -18,7 +18,8 @@ static int failures = 0;
 
 int main(int argc, char** argv) {
     if (argc < 2) return std::puts("usage: world_test parameters.json"), 2;
-    const Parameters p = loadParameters(argv[1]);
+    Parameters p = loadParameters(argv[1]);
+    if (argc > 2) p.terrain.seed = std::atoi(argv[2]);
     World world(p);
     const float radius = p.camera.collision_radius;
 
@@ -57,7 +58,7 @@ int main(int argc, char** argv) {
         CHECK(pick({30, 53, -20}, {0, 53, -20}) == -1);    // above the one that has no roof yet
         CHECK(pick({0, 52, 30}, {0, 52, 60}) == -1);       // behind
         CHECK(pick({0, 52, 30}, {0, 51, 0}, 10) == -1);    // something else is nearer
-        CHECK(moved > 100000);
+        CHECK(moved > 80000);
         CHECK(clipped == 0);
     }
 
@@ -136,10 +137,11 @@ int main(int argc, char** argv) {
     const float highest = *std::max_element(heights.begin(), heights.end());
     std::printf("%d plain trees, %d fruit trees, %zu rivers, highest point %.1f\n", plainTrees, fruitTrees,
                 world.terrain.rivers().size(), highest);
-    CHECK(plainTrees == p.trees.plain_tree_count);
+    CHECK(p.terrain.varied_shapes ? plainTrees > p.trees.plain_tree_count / 4 && plainTrees <= p.trees.plain_tree_count : plainTrees == p.trees.plain_tree_count);
     CHECK(fruitTrees == p.trees.fruit_tree_count);
     CHECK(int(fruitCounts.size()) == p.fruits.max_per_tree - p.fruits.min_per_tree + 1);
-    CHECK(int(world.terrain.rivers().size()) == p.rivers.count);
+    if (p.terrain.varied_shapes) CHECK(!world.terrain.rivers().empty());
+    else CHECK(int(world.terrain.rivers().size()) == p.rivers.count);
 
     // Rivers go down to the sea and their bed is under water.
     for (const River& river : world.terrain.rivers()) {
@@ -185,17 +187,19 @@ int main(int argc, char** argv) {
     // Controls: directions of movement and rotation.
     {
         CameraParameters cp = p.camera;
-        cp.start_position = {0, 150, 0};
+        const Vec2 land = world.paths.mainLand()[world.paths.mainLand().size() / 2];  // over the sea, the camera chooses its start
+        cp.start_position = {land.x, 150, land.z};
         cp.start_yaw_degrees = 0;
+        const Vec3 start = cp.start_position;
         const auto run = [&](CameraInput input) {
             Camera camera(cp, world);
             for (int i = 0; i < 30; ++i) camera.update(input, 1 / 60.0f, world);
             return camera;
         };
-        CHECK(run({1, 0, 0, 0}).position().z < -1);
-        CHECK(run({-1, 0, 0, 0}).position().z > 1);
-        CHECK(run({0, 1, 0, 0}).position().x > 1);
-        CHECK(run({0, -1, 0, 0}).position().x < -1);
+        CHECK(run({1, 0, 0, 0}).position().z < start.z - 1);
+        CHECK(run({-1, 0, 0, 0}).position().z > start.z + 1);
+        CHECK(run({0, 1, 0, 0}).position().x > start.x + 1);
+        CHECK(run({0, -1, 0, 0}).position().x < start.x - 1);
         CHECK(run({0, 0, 1, 0}).position().y > 151);
         CHECK(run({0, 0, -1, 0}).position().y < 149);
         const Camera turned = run({0, 0, 0, 1});

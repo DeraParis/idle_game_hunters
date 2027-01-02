@@ -8,6 +8,10 @@
 
 namespace {
 
+constexpr float kValley = 24;   // meters, how far from the water a river has worn the ground
+constexpr float kValleySlope = 0.6f;  // of its sides: the creatures go down to drink and cross
+constexpr float kWinding = 15;  // meters, how far a river goes aside on flat ground
+
 // Real-Time Collision Detection (Ericson), 5.1.5.
 Vec3 closestPointOnTriangle(Vec3 p, Vec3 a, Vec3 b, Vec3 c) {
     const Vec3 ab = b - a, ac = c - a, ap = p - a;
@@ -40,83 +44,56 @@ Terrain::Terrain(const Parameters& p)
       riverDistance_(heights_.size(), std::numeric_limits<float>::max()),
       riverLevel_(heights_.size()),
       seaLevel_(p.terrain.sea_level) {
-    raiseIsland(p);
-    traceRivers(p);
+    const IslandPlan plan(p);
+    raiseIsland(plan);
+    if (p.terrain.varied_shapes) sinkIslets(p.terrain.sea_depth);
+    traceRivers(p, plan.riverCount());
     carveRivers(p);
+    for (int j = 0; j < n_; ++j)
+        for (int i = 0; i < n_; ++i)
+            if (at(i, j) > seaLevel_) landRadius_ = std::max(landRadius_, std::hypot(i * cell_ - size_ / 2, j * cell_ - size_ / 2));
 }
 
-void Terrain::raiseIsland(const Parameters& p) {
-    const auto& t = p.terrain;
-    const auto& m = p.mountains;
-    const uint32_t seed = uint32_t(t.seed) * 1000u;
-
-    struct Peak { float x, z, height; };
-    std::vector<Peak> peaks;
-    Random random(seed + 1);
-    for (int i = 0; i < m.count; ++i) {
-        // Best of a few candidates keeps the peaks apart from each other.
-        Peak best{};
-        float bestDistance = -1;
-        for (int attempt = 0; attempt < 12; ++attempt) {
-            const float angle = random.range(0, 2 * kPi);
-            const float r = std::sqrt(random.uniform()) * m.spread * t.island_radius;
-            const Peak c{std::cos(angle) * r, std::sin(angle) * r,
-                         m.height * (1 - m.height_variation * random.uniform())};
-            float nearest = std::numeric_limits<float>::max();
-            for (const Peak& o : peaks) nearest = std::min(nearest, std::hypot(c.x - o.x, c.z - o.z));
-            if (nearest > bestDistance) best = c, bestDistance = nearest;
-        }
-        peaks.push_back(best);
-    }
-
+void Terrain::raiseIsland(const IslandPlan& plan) {
     parallelRows(n_, [&](int j) {
-        for (int i = 0; i < n_; ++i) {
-            const float x = i * cell_ - size_ / 2, z = j * cell_ - size_ / 2;
-            // 'inland' is 0 on the shoreline, positive on land, negative at sea.
-            const float coast = fbm(x / t.coast_noise_scale, z / t.coast_noise_scale, seed + 10, 5);
-            float inland = 1 - std::hypot(x, z) / t.island_radius + coast * t.coast_irregularity;
-            // Always sink into the sea before the edge of the grid.
-            const float edge = std::max(std::abs(x), std::abs(z)) / (size_ / 2);
-            inland = mix(inland, -1.0f, smoothstep(0.85f, 1.0f, edge));
-
-            // Counted in shore widths, so beaches look the same on any size of island.
-            inland *= t.island_radius / t.shore_width;
-
-            float h;
-            if (inland < 0) {
-                h = -t.sea_depth * (1 - std::exp(inland * 1.2f));
-            } else {
-                h = t.plains_height * (1 - std::exp(-inland));
-                h += t.hill_height * smoothstep(0, 1.75f, inland) *
-                     (0.5f + fbm(x / t.hill_noise_scale, z / t.hill_noise_scale, seed + 20, 4));
-                float mountain = 0;
-                for (const Peak& peak : peaks) {
-                    const float d = std::hypot(x - peak.x, z - peak.z) / m.radius;
-                    const float falloff = std::max(0.0f, 1 - d);
-                    mountain = std::max(mountain, peak.height * falloff * falloff * (3 - 2 * falloff));
-                }
-                const float ridge = mountain <= 0 ? 0 :
-                    ridged(x / m.ridge_noise_scale, z / m.ridge_noise_scale, seed + 30, 5);
-                h += mountain * (1 - m.ridge_strength + m.ridge_strength * ridge) *
-                     smoothstep(0, 1.5f, inland);
-            }
-            heights_[index(i, j)] = t.sea_level + h;
-        }
+        for (int i = 0; i < n_; ++i) heights_[index(i, j)] = plan.height(i * cell_ - size_ / 2, j * cell_ - size_ / 2);
     });
+}
+
+// Only one island: the other pieces of land go as far under the sea as they were above it. A thread of
+// wet sand is not a link: what it holds sinks too.
+void Terrain::sinkIslets(float seaDepth) {
+    constexpr float kSolid = 0.6f, kBeach = 14;  // meters above the sea, and around the solid ground
+    std::vector<bool> island = largestPiece(n_, [&](size_t k) { return heights_[k] > seaLevel_ + kSolid; });
+    std::vector<int> edge, next;
+    for (int k = 0; k < int(island.size()); ++k)
+        if (island[size_t(k)]) edge.push_back(k);
+    for (int step = 0; step < int(kBeach / cell_); ++step, std::swap(edge, next)) {
+        next.clear();
+        for (const int k : edge)
+            for (const int other : {k - 1, k + 1, k - n_, k + n_}) {  // never at the edge of the grid: it is the sea
+                if (other < 0 || other >= int(island.size()) || island[size_t(other)]) continue;
+                const float height = heights_[size_t(other)];
+                if (height > seaLevel_ && height <= seaLevel_ + kSolid) island[size_t(other)] = true, next.push_back(other);
+            }
+    }
+    for (size_t k = 0; k < heights_.size(); ++k)
+        if (heights_[k] > seaLevel_ && !island[k]) heights_[k] = std::max(2 * seaLevel_ - heights_[k], seaLevel_ - seaDepth);
 }
 
 // Flood inland from the sea, always through the lowest open cell. Each cell remembers
 // where the flood came from, so following those links leads water back to the sea.
-void Terrain::traceRivers(const Parameters& p) {
+void Terrain::traceRivers(const Parameters& p, int count) {
     const auto& r = p.rivers;
     const float sea = p.terrain.sea_level;
-    if (r.count <= 0) return;
+    const uint32_t seed = uint32_t(p.terrain.seed) * 1000u + 70;
+    if (count <= 0) return;
 
     constexpr int kUnvisited = -2, kSea = -1;
     std::vector<int> downstream(heights_.size(), kUnvisited);
     using Node = std::pair<float, int>;
     std::priority_queue<Node, std::vector<Node>, std::greater<>> open;
-    std::vector<int> sources;
+    std::vector<int> sources, order;
     for (int k = 0; k < int(heights_.size()); ++k) {
         if (heights_[size_t(k)] <= sea) {
             downstream[size_t(k)] = kSea;
@@ -138,30 +115,46 @@ void Terrain::traceRivers(const Parameters& p) {
                 const size_t next = index(i + di, j + dj);
                 if (downstream[next] != kUnvisited) continue;
                 downstream[next] = k;
+                order.push_back(int(next));
                 open.push({std::max(level, heights_[next]), int(next)});
             }
     }
 
+    // The rain of each place runs to the place below it: the water that passes everywhere.
+    std::vector<float> flow(heights_.size());
+    for (size_t i = order.size(); i-- > 0;) {
+        const size_t k = size_t(order[i]);
+        flow[k] += r.rain_flow / 10000 * cell_ * cell_;
+        if (downstream[k] >= 0) flow[size_t(downstream[k])] += flow[k];
+    }
+
     Random random(uint64_t(p.terrain.seed) * 1000u + 2);
-    for (int attempt = 0; attempt < 600 && int(rivers_.size()) < r.count && !sources.empty(); ++attempt) {
+    for (int attempt = 0; attempt < 600 && int(rivers_.size()) < count && !sources.empty(); ++attempt) {
         River river;
+        std::vector<float> water;
         int k = sources[random.next() % sources.size()];
         while (k >= 0) {
-            river.push_back({(k % n_) * cell_ - size_ / 2, (k / n_) * cell_ - size_ / 2, 0, 0});
+            river.push_back({(k % n_) * cell_ - size_ / 2, (k / n_) * cell_ - size_ / 2, 0, 0, 0, 0});
+            water.push_back(r.spring_flow + flow[size_t(k)]);
             if (heights_[size_t(k)] <= sea) break;
             k = downstream[size_t(k)];
         }
         if (river.size() < 8) continue;
 
         // Round off the grid steps, keeping both ends in place.
-        for (int pass = 0; pass < 12; ++pass) {
-            River smooth = river;
-            for (size_t s = 1; s + 1 < river.size(); ++s) {
-                smooth[s].x = (river[s - 1].x + 2 * river[s].x + river[s + 1].x) / 4;
-                smooth[s].z = (river[s - 1].z + 2 * river[s].z + river[s + 1].z) / 4;
+        const auto round = [&](int passes) {
+            for (int pass = 0; pass < passes; ++pass) {
+                River smooth = river;
+                for (size_t s = 1; s + 1 < river.size(); ++s) {
+                    smooth[s].x = (river[s - 1].x + 2 * river[s].x + river[s + 1].x) / 4;
+                    smooth[s].z = (river[s - 1].z + 2 * river[s].z + river[s + 1].z) / 4;
+                }
+                river = std::move(smooth);
             }
-            river = std::move(smooth);
-        }
+        };
+        round(20);
+        wind(river, sea, seed);
+        round(6);
         float total = 0;
         for (size_t s = 1; s < river.size(); ++s)
             total += std::hypot(river[s].x - river[s - 1].x, river[s].z - river[s - 1].z);
@@ -174,21 +167,27 @@ void Terrain::traceRivers(const Parameters& p) {
                     crowded = std::hypot(other[a].x - river[b].x, other[a].z - river[b].z) < r.min_spacing;
         if (crowded) continue;
 
-        // Water only ever goes down.
-        float level = std::numeric_limits<float>::max();
-        for (size_t s = 0; s < river.size(); ++s) {
-            const float t = float(s) / float(river.size() - 1);
-            level = std::min(level, height(river[s].x, river[s].z) - r.bank_height);
-            river[s].waterLevel = std::max(level, sea + 0.03f);
-            // The first meters widen from a trickle, so the spring has no blunt end.
-            const float width = mix(r.source_half_width, r.mouth_half_width, t);
-            river[s].halfWidth = std::max(width * smoothstep(0, 12, float(s) * cell_),
-                                          0.75f * cell_);  // narrower would slip between vertices
-        }
-        for (int pass = 0; pass < 10; ++pass)
-            for (size_t s = 1; s + 1 < river.size(); ++s)
-                river[s].waterLevel = (river[s - 1].waterLevel + river[s + 1].waterLevel) / 2;
+        std::vector<float> ground;
+        for (const RiverPoint& q : river) ground.push_back(height(q.x, q.z));
+        runRiver(river, water, ground, r, sea, seed + 1);
         rivers_.push_back(std::move(river));
+    }
+}
+
+// On flat ground the water has no reason to go straight: it winds.
+void Terrain::wind(River& river, float seaLevel, uint32_t seed) const {
+    const River straight = river;
+    float along = 0;
+    for (size_t i = 8; i + 8 < river.size(); ++i) {
+        along += std::hypot(straight[i].x - straight[i - 1].x, straight[i].z - straight[i - 1].z);
+        const RiverPoint &a = straight[i - 8], &b = straight[i + 8];
+        const float altitude = height(straight[i].x, straight[i].z) - seaLevel;
+        const float flat = smoothstep(0.12f, 0.02f, std::abs(height(a.x, a.z) - height(b.x, b.z)) / std::max(std::hypot(b.x - a.x, b.z - a.z), 1.0f));
+        const float ends = smoothstep(0, 25, std::min(float(i - 8), float(river.size() - 9 - i))) * smoothstep(0.5f, 1.5f, altitude);
+        const Vec2 side = normalize(Vec2{a.z - b.z, b.x - a.x}) * (kWinding * flat * ends * noise(along / 24, 0.5f, seed));
+        const Vec2 place{straight[i].x + side.x, straight[i].z + side.z};
+        // Never into a hill, nor down into another valley.
+        if (std::abs(height(place.x, place.z) - seaLevel - altitude) < 1.2f) river[i].x = place.x, river[i].z = place.z;
     }
 }
 
@@ -196,10 +195,9 @@ void Terrain::carveRivers(const Parameters& p) {
     const auto& r = p.rivers;
     const float sea = p.terrain.sea_level;
     const float leveeWidth = r.bank_width * 1.5f;
-    const float reach = std::max(r.source_half_width, r.mouth_half_width) + r.bank_width + leveeWidth +
-                        std::max(0.0f, p.trees.river_clearance);
+    const float reach = r.max_half_width + std::max({r.bank_width + leveeWidth, kValley, p.trees.river_clearance});
     std::vector<float>& level = riverLevel_;
-    std::vector<float> halfWidth(heights_.size());
+    std::vector<float> halfWidth(heights_.size()), depth(heights_.size());
 
     // Nearest river segment for every vertex around the rivers.
     for (const River& river : rivers_)
@@ -221,12 +219,18 @@ void Terrain::carveRivers(const Parameters& p) {
                     if (d >= riverDistance_[k]) continue;
                     riverDistance_[k] = d;
                     halfWidth[k] = w;
+                    depth[k] = mix(a.depth, b.depth, t);
                     level[k] = mix(a.waterLevel, b.waterLevel, t);
                 }
         }
 
     for (size_t k = 0; k < heights_.size(); ++k) {
         const float d = riverDistance_[k];
+        if (d > std::max(r.bank_width + leveeWidth, kValley)) continue;
+        if (d > 0 && d < kValley) {  // steeper and steeper, up to the ground that was there
+            const float far = std::max(0.0f, d - kValley / 2);
+            heights_[k] = std::min(heights_[k], level[k] + r.bank_height + kValleySlope * d + 0.12f * far * far);
+        }
         if (d > r.bank_width + leveeWidth) continue;
         const float ground = heights_[k];
         // Banks hold the water in on hillsides, and fade out where the river meets the sea.
@@ -234,7 +238,7 @@ void Terrain::carveRivers(const Parameters& p) {
                                smoothstep(0, 1, level[k] - sea));
         if (d <= 0) {
             const float across = 1 + d / halfWidth[k];  // 0 in the middle, 1 at the edge
-            heights_[k] = std::min(level[k], bank) - r.depth * (1 - across * across);
+            heights_[k] = std::min(level[k], bank) - depth[k] * (1 - across * across);
         } else if (d <= r.bank_width) {
             heights_[k] = mix(std::min(level[k], bank), bank, smoothstep(0, r.bank_width, d));
         } else {
@@ -266,6 +270,13 @@ float Terrain::surface(float x, float z) const {
     const int i = std::clamp(int(std::lround((x + size_ / 2) / cell_)), 0, n_ - 1);
     const int j = std::clamp(int(std::lround((z + size_ / 2) / cell_)), 0, n_ - 1);
     return riverDistance_[index(i, j)] < cell_ ? std::max(ground, riverLevel_[index(i, j)]) : ground;
+}
+
+float Terrain::riverLevel(float x, float z) const {
+    const float gx = std::clamp((x + size_ / 2) / cell_, 0.0f, float(n_ - 1)), gz = std::clamp((z + size_ / 2) / cell_, 0.0f, float(n_ - 1));
+    const int i = std::min(int(gx), n_ - 2), j = std::min(int(gz), n_ - 2);
+    const auto level = [&](int di, int dj) { return riverLevel_[index(i + di, j + dj)]; };
+    return mix(mix(level(0, 0), level(1, 0), gx - float(i)), mix(level(0, 1), level(1, 1), gx - float(i)), gz - float(j));
 }
 
 float Terrain::slopeDegrees(float x, float z) const {

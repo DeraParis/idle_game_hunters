@@ -58,6 +58,15 @@ bool Paths::isLineWalkable(Vec2 from, Vec2 to) const {
     return true;
 }
 
+bool Paths::isLineDry(Vec2 from, Vec2 to) const {
+    const int steps = int(std::ceil(length(to - from)));
+    for (int i = 1; i < steps; ++i) {
+        const Vec2 p = from + (to - from) * (float(i) / float(steps));
+        if (terrain_.surface(p.x, p.z) <= seaLevel_) return false;
+    }
+    return true;
+}
+
 int Paths::next(int cell, int direction) const {
     return cell + kDirections[direction].z * size_ + kDirections[direction].x;
 }
@@ -72,7 +81,7 @@ std::optional<int> Paths::nearestCell(Vec2 point, int region, bool onFoot) const
             const int cell = nz * size_ + nx;
             const float distance = length(center(cell) - point);
             if (distance >= best || links_[size_t(cell)] == 0 || (region != 0 && regions_[size_t(cell)] != region) ||
-                (onFoot && !isLineWalkable(point, center(cell))))
+                !(onFoot ? isLineWalkable(point, center(cell)) : isLineDry(point, center(cell))))
                 continue;
             best = distance;
             nearest = cell;

@@ -253,7 +253,8 @@ bool Walkers::walk(Walker& w, float scale, Vec2 goal, float stopDistance, float 
     if (length(goal - position) <= stopDistance) return true;
 
     // The goal may be a creature that walks: check the way again when it is not where it was.
-    if (!w.pathGoal || length(goal - *w.pathGoal) > 3 || length(position - *w.pathGoal) < 0.1f) {
+    // A trunk may keep the walker at a few centimeters of the old place.
+    if (!w.pathGoal || length(goal - *w.pathGoal) > 3 || length(position - *w.pathGoal) < 0.5f) {
         w.pathGoal = goal;
         w.path.clear();
         const bool straight = isLineOpen(position, goal);
@@ -297,6 +298,12 @@ bool Walkers::walk(Walker& w, float scale, Vec2 goal, float stopDistance, float 
     const Vec2 next = position + directionOf(wanted) * std::min(speed * seconds, distance);
     Vec2 place = aroundObstacles(position, next, scale);
     if (!staysInRange(position, place) && (w.timeAtEdge += seconds) > 2) w.hasNoWay = true;
+    const auto isSea = [&](Vec2 p) { return world_.terrain.surface(p.x, p.z) <= world_.seaLevel; };
+    if (isSea(place) && !isSea(position)) {  // pushed off its way near a thin piece of coast: it looks for the way again
+        w.pathGoal.reset();
+        if ((w.timeAtEdge += seconds) > 2) w.hasNoWay = true;
+        return false;
+    }
     w.position = onGround(place, scale);
     w.walking = true;
     w.walkPhase += speed * seconds * 1.6f / scale;

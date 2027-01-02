@@ -2,8 +2,20 @@
 
 #include <limits>
 
+constexpr float kStartDistance = 60;  // meters to the coast
+
 Camera::Camera(const CameraParameters& parameters, const World& world)
     : p_(parameters), position_(parameters.start_position), yaw_(radians(parameters.start_yaw_degrees)) {
+    // A start over the sea is moved in front of the coast, whatever the shape of the island.
+    const Vec3 ahead{std::sin(yaw_), 0, -std::cos(yaw_)};
+    const auto isSea = [&](Vec3 at) { return world.terrain.height(at.x, at.z) <= world.seaLevel; };
+    const float half = world.terrain.size() / 2;
+    if (isSea(position_))
+        for (Vec3 next = position_; std::abs(next.x) < half && std::abs(next.z) < half; next += ahead)
+            if (!isSea(next + ahead * kStartDistance)) {
+                position_ = next;
+                break;
+            }
     // A start point inside a mountain or a tree is moved up into the open.
     while (!world.isFree(position_, p_.collision_radius)) position_.y += 0.25f;
 }

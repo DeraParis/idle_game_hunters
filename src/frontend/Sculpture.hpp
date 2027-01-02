@@ -23,6 +23,9 @@ struct Joint { float swing = 0, y = 0, z = 0; };
 // skin of triangles. The color, and the movement of the limbs, blend in the same way.
 class Sculpture {
 public:
+    // fine: rounder eyes, horns and other details.
+    explicit Sculpture(bool fine = false) : fine_(fine) {}
+
     // blend: distance in meters over which it melts into what is already there. tilt: rotation
     // that lifts the front, in radians.
     void ellipsoid(Vec3 center, Vec3 radii, Vec3 color, float blend = 0.1f, float tilt = 0, Joint joint = {}, float fur = 1);
@@ -55,6 +58,7 @@ private:
     float distance(Vec3 p) const;
     WalkerVertex vertex(Vec3 p, float detail) const;
 
+    bool fine_;
     std::vector<Part> parts_, paints_;
     WalkerMesh details_;
 };

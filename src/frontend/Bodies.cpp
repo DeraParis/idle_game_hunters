@@ -5,12 +5,12 @@ Vec3 mirrored(float side, Vec3 v) { return {side * v.x, v.y, v.z}; }
 constexpr Vec3 kEye{0.03f, 0.02f, 0.015f};
 }  // namespace
 
-Sculpture gorillaBody(Sex sex) {
+Sculpture gorillaBody(Sex sex, bool fine) {
     const bool male = sex == Sex::Male;
     const Vec3 fur = male ? Vec3{0.12f, 0.115f, 0.12f} : Vec3{0.20f, 0.145f, 0.11f};
     const Vec3 silver{0.56f, 0.56f, 0.57f}, skin = male ? Vec3{0.17f, 0.155f, 0.155f} : Vec3{0.27f, 0.20f, 0.17f};
     const float bulk = male ? 1 : 0.92f;
-    Sculpture s;
+    Sculpture s(fine);
     s.ellipsoid({0, 1.12f, -0.05f}, {0.45f * bulk, 0.42f, 0.72f}, fur, 0.1f, 0.24f);
     s.ellipsoid({0, 1.26f, 0.40f}, {0.50f * bulk, 0.45f, 0.42f}, fur, 0.2f);
     s.ellipsoid({0, 0.98f, -0.52f}, {0.41f, 0.38f, 0.34f}, fur, 0.2f);
@@ -28,6 +28,7 @@ Sculpture gorillaBody(Sex sex) {
     for (const float side : {-1.0f, 1.0f}) {
         const auto at = [&](float x, float y, float z) { return mirrored(side, {x, y, z}); };
         s.ellipsoid(at(0.235f, 1.80f, 0.93f), {0.035f, 0.065f, 0.045f}, skin, 0.03f, 0, {}, 0);  // ear
+        if (fine) s.paint(at(0.083f, 1.780f, 1.215f), {0.05f, 0.042f, 0.05f}, skin, 0.015f, 0.1f);
         s.ball(at(0.082f, 1.780f, 1.208f), {0.032f, 0.026f, 0.024f}, {0.30f, 0.17f, 0.07f}, {}, -1);
         s.ball(at(0.083f, 1.780f, 1.222f), {0.015f, 0.015f, 0.014f}, kEye, {}, -1);
         s.ball(at(0.032f, 1.73f, 1.306f), {0.016f, 0.011f, 0.008f}, kEye);  // nostril
@@ -48,13 +49,13 @@ Sculpture gorillaBody(Sex sex) {
     return s;
 }
 
-Sculpture humanBody(Sex sex) {
+Sculpture humanBody(Sex sex, bool fine) {
     const bool male = sex == Sex::Male;
     const Vec3 skin{0.66f, 0.45f, 0.32f}, hair = male ? Vec3{0.14f, 0.09f, 0.06f} : Vec3{0.36f, 0.19f, 0.09f};
     const Vec3 cloth = male ? Vec3{0.20f, 0.34f, 0.60f} : Vec3{0.72f, 0.20f, 0.29f}, leather{0.30f, 0.19f, 0.11f};
     const Vec3 metal{0.62f, 0.62f, 0.65f}, wood{0.45f, 0.31f, 0.18f};
     constexpr float kCloth = 0.25f;  // slightly rough
-    Sculpture s;
+    Sculpture s(fine);
     s.ellipsoid({0, 0.96f, -0.01f}, {male ? 0.155f : 0.18f, 0.13f, 0.125f}, cloth, 0.05f, 0, {}, kCloth);
     s.ellipsoid({0, 1.12f, 0}, {male ? 0.145f : 0.12f, 0.16f, 0.10f}, cloth, 0.1f, 0, {}, kCloth);
     s.ellipsoid({0, 1.31f, 0}, {male ? 0.19f : 0.155f, 0.17f, 0.12f}, cloth, 0.1f, 0, {}, kCloth);
@@ -105,11 +106,11 @@ Sculpture humanBody(Sex sex) {
     return s;
 }
 
-Sculpture goatBody(Sex sex) {
+Sculpture goatBody(Sex sex, bool fine) {
     const bool male = sex == Sex::Male;
     const Vec3 coat = male ? Vec3{0.62f, 0.52f, 0.40f} : Vec3{0.68f, 0.58f, 0.45f};
     const Vec3 pale{0.86f, 0.81f, 0.72f}, dark{0.23f, 0.17f, 0.13f}, horn{0.42f, 0.35f, 0.27f}, hoof{0.13f, 0.11f, 0.10f};
-    Sculpture s;
+    Sculpture s(fine);
     s.ellipsoid({0, 1.03f, 0}, {0.285f, 0.31f, 0.60f}, coat, 0.1f);
     s.ellipsoid({0, 0.94f, -0.05f}, {0.27f, 0.27f, 0.42f}, coat, 0.1f);  // belly
     s.ellipsoid({0, 1.09f, 0.42f}, {0.245f, 0.34f, 0.28f}, coat, 0.14f);
@@ -122,7 +123,7 @@ Sculpture goatBody(Sex sex) {
     s.cone({0, 1.22f, -0.70f}, {0, 1.36f, -0.86f}, 0.055f, 0.03f, dark, 0.05f);
     s.paint({0, 0.72f, -0.02f}, {0.20f, 0.14f, 0.45f}, pale, 0.07f);          // belly
     s.paint({0, 1.40f, -0.05f}, {0.055f, 0.13f, 0.75f}, dark, 0.03f);         // line along the back
-    s.paint({0, 1.55f, 1.33f}, {0.08f, 0.075f, 0.07f}, pale, 0.02f, 0.4f);    // muzzle
+    s.paint({0, 1.55f, 1.33f}, {0.08f, 0.075f, 0.07f}, fine ? coat + (pale - coat) * 0.4f : pale, fine ? 0.05f : 0.02f, fine ? 0.2f : 0.4f);    // muzzle
     s.paint({0, 1.585f, 1.365f}, {0.036f, 0.022f, 0.03f}, dark, 0.012f, 0);   // nose
     s.paint({0, 1.18f, -0.80f}, {0.13f, 0.17f, 0.10f}, pale, 0.03f);          // under the tail
     if (male) s.tube({{0, 1.53f, 1.20f}, {0, 1.38f, 1.19f}, {0, 1.20f, 1.13f}}, 0.055f, 0.01f, dark * 1.4f, 0, {}, 1);
@@ -130,6 +131,7 @@ Sculpture goatBody(Sex sex) {
         const auto at = [&](float x, float y, float z) { return mirrored(side, {x, y, z}); };
         s.cone(at(0.085f, 1.745f, 0.93f), at(0.185f, 1.735f, 0.89f), 0.026f, 0.034f, coat * 0.9f, 0.03f);  // ear
         s.cone(at(0.185f, 1.735f, 0.89f), at(0.275f, 1.70f, 0.865f), 0.034f, 0.014f, coat * 0.9f, 0.02f);
+        if (fine) s.paint(at(0.095f, 1.735f, 1.06f), {0.03f, 0.034f, 0.04f}, coat * 0.7f, 0.015f, 0.2f);  // no long hair on the eye
         s.ball(at(0.092f, 1.735f, 1.06f), {0.016f, 0.021f, 0.024f}, {0.55f, 0.36f, 0.08f}, {}, 0);
         s.ball(at(0.101f, 1.735f, 1.065f), {0.010f, 0.009f, 0.016f}, kEye, {}, -1);
         if (male)
@@ -151,11 +153,11 @@ Sculpture goatBody(Sex sex) {
     return s;
 }
 
-Sculpture rabbitBody(Sex sex) {
+Sculpture rabbitBody(Sex sex, bool fine) {
     const bool male = sex == Sex::Male;
     const Vec3 coat = male ? Vec3{0.47f, 0.39f, 0.31f} : Vec3{0.66f, 0.54f, 0.41f};
     const Vec3 pale{0.90f, 0.86f, 0.79f}, white{0.97f, 0.96f, 0.94f}, pink{0.80f, 0.55f, 0.50f};
-    Sculpture s;
+    Sculpture s(fine);
     s.ellipsoid({0, 0.62f, -0.34f}, {0.35f, 0.39f, 0.42f}, coat, 0.1f);
     s.ellipsoid({0, 0.59f, 0.10f}, {0.29f, 0.31f, 0.46f}, coat, 0.16f);
     s.ellipsoid({0, 0.62f, 0.42f}, {0.24f, 0.28f, 0.24f}, coat, 0.14f);
@@ -174,7 +176,7 @@ Sculpture rabbitBody(Sex sex) {
         s.cone(at(0.115f, 1.50f, 0.60f), at(0.15f, 1.86f, 0.52f), 0.075f, 0.022f, coat, 0.03f);
         s.paint(at(0.125f, 1.55f, 0.665f), {0.042f, 0.25f, 0.05f}, pink, 0.015f, 0.3f);
         s.paint(at(0.152f, 1.88f, 0.52f), {0.06f, 0.07f, 0.06f}, coat * 0.45f, 0.03f);
-        s.paint(at(0.165f, 1.14f, 0.83f), {0.05f, 0.062f, 0.068f}, pale, 0.015f);
+        s.paint(at(0.165f, 1.14f, 0.83f), {0.05f, 0.062f, 0.068f}, pale, 0.015f, fine ? 0.2f : 1);  // no long hair on the eye
         s.ball(at(0.160f, 1.14f, 0.835f), {0.026f, 0.040f, 0.042f}, kEye, {}, -1);
         for (const float up : {-0.03f, 0.0f, 0.03f})  // whiskers
             s.tube({at(0.07f, 1.02f, 1.02f), at(0.17f, 1.02f + up, 1.03f), at(0.27f, 1.0f + 2 * up, 0.99f)}, 0.004f, 0.002f, white);
